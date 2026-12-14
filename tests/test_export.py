@@ -19,6 +19,17 @@ class AnimationExportTests(unittest.TestCase):
         self.assertGreater(len(frames), 10)
         self.assertTrue(all(frame.mode == "RGB" for frame in frames))
         self.assertTrue(all(frame.size == (242, 182) for frame in frames))
+
+        def red_hand_top(frame: Image.Image) -> int:
+            return min(
+                y
+                for y in range(frame.height)
+                for x in range(frame.width)
+                if frame.getpixel((x, y))[0] > 240 and frame.getpixel((x, y))[1] < 10
+            )
+
+        self.assertIn(red_hand_top(frames[2]) - red_hand_top(frames[0]), (2, 3))
+
         first_pixels = frames[0].load()
         final_pixels = frames[-1].load()
         first_ink_pixels = sum(

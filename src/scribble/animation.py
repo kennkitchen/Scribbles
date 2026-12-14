@@ -1,14 +1,22 @@
 from collections.abc import Callable, Sequence
+import math
 
 from .layout import Point, Stroke
 
 
 ANIMATION_DELAY_MS = 14
 ANIMATION_STEPS_PER_SEGMENT = 8
+HAND_BOUNCE_AMPLITUDE = 2.5
+HAND_BOUNCE_PERIOD_TICKS = 16
+
+
+def hand_bounce_offset(tick: int) -> float:
+    """Return a small vertical hand offset for the current animation tick."""
+    return HAND_BOUNCE_AMPLITUDE * math.sin(2 * math.pi * tick / HAND_BOUNCE_PERIOD_TICKS)
 
 
 class StrokeAnimator:
-    """Advance stroke segments through a scheduler that can be cancelled."""
+    """Advance stroke segments through a scheduler that can be canceled."""
 
     def __init__(
         self,
@@ -34,6 +42,7 @@ class StrokeAnimator:
         self._stroke_index = 0
         self._segment_index = 0
         self._step = 0
+        self._animation_tick = 0
 
     def cancel(self) -> None:
         self._generation += 1
@@ -41,6 +50,7 @@ class StrokeAnimator:
             self._cancel_schedule(self._callback_id)
             self._callback_id = None
         self._strokes = ()
+        self._animation_tick = 0
 
     def start(self, strokes: Sequence[Stroke]) -> bool:
         self.cancel()
@@ -68,6 +78,7 @@ class StrokeAnimator:
                 start = points[self._segment_index]
                 end = points[self._segment_index + 1]
                 self._step += 1
+                self._animation_tick += 1
                 progress = min(1.0, self._step / self._steps_per_segment)
                 current = (
                     start[0] + (end[0] - start[0]) * progress,
@@ -80,7 +91,7 @@ class StrokeAnimator:
                     end,
                     progress,
                 )
-                self._move_hand(*current)
+                self._move_hand(current[0], current[1] + hand_bounce_offset(self._animation_tick))
                 if progress >= 1:
                     self._segment_index += 1
                     self._step = 0

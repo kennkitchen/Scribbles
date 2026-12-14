@@ -7,7 +7,7 @@ import tempfile
 import imageio_ffmpeg
 from PIL import Image
 
-from .animation import ANIMATION_DELAY_MS, ANIMATION_STEPS_PER_SEGMENT
+from .animation import ANIMATION_DELAY_MS, ANIMATION_STEPS_PER_SEGMENT, hand_bounce_offset
 from .layout import TextLayout
 from .style import (
     BOARD_COLOR,
@@ -78,6 +78,7 @@ def animation_frames(
     final_camera_y = 0.0
     parking_origin: tuple[float, float] | None = None
     current_tick = 0
+    bounce_offset = 0.0
 
     for frame_index in range(frame_count):
         frame_time = frame_index / fps
@@ -92,10 +93,14 @@ def animation_frames(
                 revealed[glyph_index] = progress
                 hand_x = start[0] + (end[0] - start[0]) * progress
                 hand_y = start[1] + (end[1] - start[1]) * progress
+                bounce_offset = hand_bounce_offset(current_tick)
             elif not completed:
                 completed = True
                 final_camera_y = max(0.0, hand_y - height * 0.72)
-                parking_origin = (hand_x - hand_tip[0], hand_y - final_camera_y - hand_tip[1])
+                parking_origin = (
+                    hand_x - hand_tip[0],
+                    hand_y + bounce_offset - final_camera_y - hand_tip[1],
+                )
 
         if not completed:
             camera_y = max(0.0, hand_y - height * 0.72)
@@ -110,7 +115,10 @@ def animation_frames(
             crop = glyph.image.crop((0, 0, crop_width, glyph.image.height))
             _composite_clipped(frame, crop, (round(glyph.x), round(glyph.y - camera_y)))
 
-        hand_position = (round(hand_x - hand_tip[0]), round(hand_y - camera_y - hand_tip[1]))
+        hand_position = (
+            round(hand_x - hand_tip[0]),
+            round(hand_y + bounce_offset - camera_y - hand_tip[1]),
+        )
         if completed and parking_origin is not None:
             park_progress = min(1.0, max(0.0, (frame_time - completion_time) / park_duration))
             target = (width - hand.width - HAND_PARK_MARGIN, height - hand.height - HAND_PARK_MARGIN)

@@ -1,6 +1,6 @@
 import unittest
 
-from scribble.animation import StrokeAnimator
+from scribble.animation import StrokeAnimator, hand_bounce_offset
 from scribble.layout import Stroke
 
 
@@ -55,7 +55,29 @@ class StrokeAnimatorTests(unittest.TestCase):
         self.assertEqual(self.completions, 1)
         self.assertEqual(len(self.drawn), 4)
         self.assertEqual(self.drawn[-1][-1], 1)
-        self.assertEqual(self.hand_positions[-1], (10, 10))
+        self.assertEqual(self.hand_positions[-1], (10, 10 + hand_bounce_offset(4)))
+
+    def test_bounce_moves_the_hand_and_restarts_its_phase(self) -> None:
+        strokes = (Stroke(((0, 0), (10, 0), (20, 0))),)
+
+        self.animator.start(strokes)
+        self.scheduler.run_all()
+        first_run = self.hand_positions[1:]
+
+        self.assertEqual(
+            first_run,
+            [
+                (5, hand_bounce_offset(1)),
+                (10, hand_bounce_offset(2)),
+                (15, hand_bounce_offset(3)),
+                (20, hand_bounce_offset(4)),
+            ],
+        )
+
+        self.animator.start(strokes)
+        self.scheduler.run_all()
+
+        self.assertEqual(self.hand_positions[6:], first_run)
 
     def test_cancel_stops_pending_animation_callbacks(self) -> None:
         self.animator.start((Stroke(((0, 0), (10, 0))),))
