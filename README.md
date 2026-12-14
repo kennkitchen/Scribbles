@@ -1,0 +1,17 @@
+# Scribble
+
+Scribble is a small desktop whiteboard app that animates typed text in the bundled Architects Daughter font as if a hand were writing it with a marker.
+
+## Run
+
+Install the project with [uv](https://docs.astral.sh/uv/) and launch it from the project directory:
+
+```powershell
+uv run scribble
+```
+
+You can also run `python -m scribble` with the project environment active.
+
+## Use
+
+Choose **File > New** (or press **Ctrl+N**), type your text, and select **Write on board**. The hand follows each character as it is revealed in the bundled Architects Daughter font; long text wraps and the board can be scrolled. When writing finishes, the marker moves to the visible board's bottom-right corner and stays there while you scroll or resize the window. Choose **File > Export as MP4...** to save a replay of the writing, including the marker movement, as an H.264 MPEG-4 video. Export replays the complete document from the beginning and follows long text vertically. Starting another document cancels the current on-screen animation. Blank documents leave the board clear and cannot be exported.

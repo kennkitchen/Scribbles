@@ -1,0 +1,48 @@
+import unittest
+
+from scribble.layout import layout_text
+
+
+class TextLayoutTests(unittest.TestCase):
+    def test_glyphs_are_rendered_in_the_supplied_font_and_preserve_case(self) -> None:
+        layout = layout_text("Aa", max_width=300, left=0, top=0)
+
+        self.assertEqual([glyph.character for glyph in layout.glyphs], ["A", "a"])
+        self.assertTrue(all(glyph.image.mode == "RGBA" for glyph in layout.glyphs))
+        self.assertTrue(all(glyph.image.getchannel("A").getbbox() for glyph in layout.glyphs))
+        self.assertNotEqual(layout.glyphs[0].image.tobytes(), layout.glyphs[1].image.tobytes())
+
+    def test_words_wrap_as_units_and_long_words_wrap_by_character(self) -> None:
+        words = layout_text("A A", max_width=55, left=0, top=0)
+        long_word = layout_text("MMMM", max_width=55, left=0, top=0)
+
+        self.assertEqual(words.line_count, 2)
+        self.assertEqual(words.glyphs[0].y, 0)
+        self.assertGreater(words.glyphs[1].y, words.glyphs[0].y)
+        self.assertGreater(long_word.line_count, 1)
+
+    def test_whitespace_separates_words_without_becoming_a_glyph(self) -> None:
+        one_space = layout_text("A B", max_width=300, left=0, top=0)
+        several_spaces = layout_text("A   B", max_width=300, left=0, top=0)
+
+        self.assertEqual(len(one_space.glyphs), 2)
+        self.assertEqual(len(several_spaces.glyphs), 2)
+        self.assertEqual(one_space.glyphs[1].x, several_spaces.glyphs[1].x)
+        self.assertEqual(len(one_space.strokes), 2)
+
+    def test_explicit_newlines_create_separate_lines(self) -> None:
+        layout = layout_text("A\nb", max_width=300, left=0, top=0)
+
+        self.assertEqual(layout.line_count, 2)
+        self.assertGreater(layout.glyphs[1].y, layout.glyphs[0].y)
+
+    def test_empty_text_has_no_strokes(self) -> None:
+        layout = layout_text("", max_width=200)
+
+        self.assertEqual(layout.strokes, ())
+        self.assertEqual(layout.glyphs, ())
+        self.assertEqual(layout.line_count, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,308 @@
+import math
+import queue
+import threading
+from pathlib import Path
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from PIL import ImageTk
+
+from .animation import StrokeAnimator
+from .export import export_animation_mp4
+from .layout import Point, TextLayout, layout_text
+from .style import (
+    HAND_IMAGE,
+    HAND_PARK_DELAY_MS,
+    HAND_PARK_MARGIN,
+    HAND_PARK_STEPS,
+    HAND_SCALE,
+    HAND_TIP,
+)
+
+
+_BOARD_COLOR = "#fbfcfd"
+_WINDOW_TITLE = "Scribble — Marker Board Writer"
+
+
+class ScribbleApp:
+    def __init__(self, root: tk.Tk) -> None:
+        self.root = root
+        self.root.title(_WINDOW_TITLE)
+        self.root.minsize(680, 460)
+        self.root.geometry("940x680")
+        self._build_menu()
+
+        board = ttk.Frame(root, padding=12)
+        board.pack(fill="both", expand=True)
+        self.canvas = tk.Canvas(
+            board,
+            background=_BOARD_COLOR,
+            highlightthickness=1,
+            highlightbackground="#d8e0e5",
+        )
+        self._hand_parked = False
+        self._parking_after_id: str | None = None
+        self._parking_step = 0
+        self._parking_origin: tuple[float, float] | None = None
+        self._export_events: queue.Queue[tuple[Path, str | None]] = queue.Queue()
+        self._exporting = False
+
+        scrollbar = ttk.Scrollbar(board, orient="vertical", command=self._scroll_board)
+        self._scrollbar = scrollbar
+        self.canvas.configure(yscrollcommand=self._scrollbar_changed)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        self._glyph_items: dict[int, int] = {}
+        self._tk_glyph_images: dict[int, ImageTk.PhotoImage] = {}
+        self._current_layout: TextLayout | None = None
+        self._hand_image = self._load_hand_image()
+        self._hand_item = self.canvas.create_image(0, 0, anchor="nw", image=self._hand_image, state="hidden")
+        self._hint_item = self.canvas.create_text(
+            0,
+            0,
+            text="Choose File > New to write something.",
+            fill="#687985",
+            font=("Segoe UI", 14),
+        )
+        self.animator = StrokeAnimator(
+            self.root.after,
+            self.root.after_cancel,
+            self._draw_segment,
+            self._move_hand,
+            self._animation_complete,
+        )
+        self.root.bind("<Control-n>", lambda _event: self.new_document())
+        self.root.bind("<Configure>", self._center_hint)
+        self.canvas.bind("<Configure>", self._canvas_resized)
+        self.canvas.configure(scrollregion=(0, 0, 940, 680))
+        self._center_hint()
+        self._export_poll_id = self.root.after(100, self._poll_export_results)
+
+    def _build_menu(self) -> None:
+        menu_bar = tk.Menu(self.root)
+        self._file_menu = tk.Menu(menu_bar, tearoff=False)
+        self._file_menu.add_command(label="New", accelerator="Ctrl+N", command=self.new_document)
+        self._file_menu.add_command(label="Export as MP4...", command=self.export_document)
+        self._export_menu_index = self._file_menu.index("end")
+        self._file_menu.add_separator()
+        self._file_menu.add_command(label="Exit", command=self.root.destroy)
+        menu_bar.add_cascade(label="File", menu=self._file_menu)
+        self.root.configure(menu=menu_bar)
+
+    def _load_hand_image(self) -> tk.PhotoImage:
+        image = tk.PhotoImage(master=self.root, file=str(HAND_IMAGE))
+        return image.subsample(HAND_SCALE, HAND_SCALE)
+
+    def _center_hint(self, _event: tk.Event | None = None) -> None:
+        if not hasattr(self, "_hint_item") or self._hint_item is None:
+            return
+        self.canvas.coords(
+            self._hint_item,
+            max(20, self.canvas.winfo_width() / 2),
+            max(20, self.canvas.winfo_height() / 2),
+        )
+
+    def _canvas_resized(self, _event: tk.Event | None = None) -> None:
+        self._center_hint()
+        self._position_parked_hand()
+
+    def _scroll_board(self, *args: str) -> None:
+        self.canvas.yview(*args)
+        self._position_parked_hand()
+
+    def _scrollbar_changed(self, first: str, last: str) -> None:
+        self._scrollbar.set(first, last)
+        self._position_parked_hand()
+
+    def new_document(self) -> None:
+        dialog = tk.Toplevel(self.root)
+        dialog.title("New document")
+        dialog.transient(self.root)
+        dialog.minsize(420, 260)
+        dialog.columnconfigure(0, weight=1)
+        dialog.rowconfigure(0, weight=1)
+
+        text_input = tk.Text(dialog, wrap="word", width=58, height=12, undo=True)
+        text_input.grid(row=0, column=0, columnspan=2, padx=12, pady=(12, 8), sticky="nsew")
+        submit_button = ttk.Button(
+            dialog,
+            text="Write on board",
+            command=lambda: self._submit_document(dialog, text_input),
+        )
+        submit_button.grid(row=1, column=0, padx=12, pady=(0, 12), sticky="e")
+        ttk.Button(dialog, text="Cancel", command=dialog.destroy).grid(
+            row=1, column=1, padx=(0, 12), pady=(0, 12), sticky="e"
+        )
+        text_input.focus_set()
+        dialog.bind("<Control-Return>", lambda _event: self._submit_document(dialog, text_input))
+
+    def _submit_document(self, dialog: tk.Toplevel, text_input: tk.Text) -> None:
+        self.start_document(text_input.get("1.0", "end-1c"))
+        dialog.destroy()
+
+    def start_document(self, text: str) -> None:
+        self.animator.cancel()
+        self._cancel_hand_parking()
+        self.canvas.delete("all")
+        self.canvas.yview_moveto(0)
+        self._glyph_items.clear()
+        self._tk_glyph_images.clear()
+        self._current_layout = None
+        self._hand_item = self.canvas.create_image(0, 0, anchor="nw", image=self._hand_image, state="hidden")
+        self._hint_item = self.canvas.create_text(
+            0,
+            0,
+            text="Nothing to write yet. Choose File > New to begin.",
+            fill="#687985",
+            font=("Segoe UI", 14),
+        )
+        if not text.strip():
+            self.canvas.configure(scrollregion=(0, 0, self.canvas.winfo_width(), self.canvas.winfo_height()))
+            self._center_hint()
+            return
+
+        usable_width = max(220, self.canvas.winfo_width() - 190)
+        layout = layout_text(text, usable_width)
+        self._write_layout(layout)
+
+    def _write_layout(self, layout: TextLayout) -> None:
+        self.canvas.delete(self._hint_item)
+        self._hint_item = None
+        self._current_layout = layout
+        width = max(self.canvas.winfo_width(), layout.width + 180)
+        height = max(self.canvas.winfo_height(), layout.height + 180)
+        self.canvas.configure(scrollregion=(0, 0, width, height))
+        self.animator.start(layout.strokes)
+
+    def _draw_segment(
+        self,
+        stroke_index: int,
+        _segment_index: int,
+        _start: Point,
+        _end: Point,
+        progress: float,
+    ) -> None:
+        if self._current_layout is None:
+            return
+
+        glyph = self._current_layout.glyphs[stroke_index]
+        crop_width = max(1, math.ceil(glyph.image.width * progress))
+        image = ImageTk.PhotoImage(
+            glyph.image.crop((0, 0, crop_width, glyph.image.height)),
+            master=self.root,
+        )
+        item = self._glyph_items.get(stroke_index)
+        if item is None:
+            item = self.canvas.create_image(glyph.x, glyph.y, anchor="nw", image=image)
+            self._glyph_items[stroke_index] = item
+        else:
+            self.canvas.itemconfigure(item, image=image)
+        self._tk_glyph_images[stroke_index] = image
+
+    def _move_hand(self, x: float, y: float) -> None:
+        self.canvas.coords(self._hand_item, x - HAND_TIP[0], y - HAND_TIP[1])
+        self.canvas.itemconfigure(self._hand_item, state="normal")
+        self.canvas.tag_raise(self._hand_item)
+
+    def _animation_complete(self) -> None:
+        self._parking_origin = tuple(self.canvas.coords(self._hand_item))
+        self._parking_step = 0
+        self._animate_hand_parking()
+
+    def _cancel_hand_parking(self) -> None:
+        if self._parking_after_id is not None:
+            self.root.after_cancel(self._parking_after_id)
+            self._parking_after_id = None
+        self._parking_origin = None
+        self._parking_step = 0
+        self._hand_parked = False
+
+    def _parking_target(self) -> tuple[float, float]:
+        return (
+            self.canvas.canvasx(self.canvas.winfo_width()) - self._hand_image.width() - HAND_PARK_MARGIN,
+            self.canvas.canvasy(self.canvas.winfo_height()) - self._hand_image.height() - HAND_PARK_MARGIN,
+        )
+
+    def _animate_hand_parking(self) -> None:
+        if self._parking_origin is None:
+            return
+        self._parking_step += 1
+        progress = min(1.0, self._parking_step / HAND_PARK_STEPS)
+        target_x, target_y = self._parking_target()
+        start_x, start_y = self._parking_origin
+        self.canvas.coords(
+            self._hand_item,
+            start_x + (target_x - start_x) * progress,
+            start_y + (target_y - start_y) * progress,
+        )
+        self.canvas.tag_raise(self._hand_item)
+        if self._parking_step < HAND_PARK_STEPS:
+            self._parking_after_id = self.root.after(HAND_PARK_DELAY_MS, self._animate_hand_parking)
+        else:
+            self._parking_after_id = None
+            self._parking_origin = None
+            self._hand_parked = True
+            self._position_parked_hand()
+
+    def _position_parked_hand(self) -> None:
+        if not self._hand_parked:
+            return
+        x, y = self._parking_target()
+        self.canvas.coords(self._hand_item, x, y)
+
+    def export_document(self) -> None:
+        layout = self._current_layout
+        if layout is None or not layout.glyphs:
+            messagebox.showwarning("Nothing to export", "Write some text on the board before exporting.", parent=self.root)
+            return
+        if self._exporting:
+            return
+
+        selected_path = filedialog.asksaveasfilename(
+            parent=self.root,
+            title="Export animation",
+            defaultextension=".mp4",
+            filetypes=(("MPEG-4 video", "*.mp4"),),
+        )
+        if not selected_path:
+            return
+        destination = Path(selected_path)
+        if destination.suffix.lower() != ".mp4":
+            destination = destination.with_suffix(".mp4")
+
+        size = (max(2, self.canvas.winfo_width()), max(2, self.canvas.winfo_height()))
+        self._exporting = True
+        self._file_menu.entryconfigure(self._export_menu_index, state="disabled")
+        self.root.title(f"{_WINDOW_TITLE} — Exporting")
+
+        def export_in_background() -> None:
+            try:
+                export_animation_mp4(layout, size, destination)
+            except Exception as error:
+                self._export_events.put((destination, f"{type(error).__name__}: {error}"))
+            else:
+                self._export_events.put((destination, None))
+
+        threading.Thread(target=export_in_background, daemon=True).start()
+
+    def _poll_export_results(self) -> None:
+        while True:
+            try:
+                destination, error = self._export_events.get_nowait()
+            except queue.Empty:
+                break
+            self._exporting = False
+            self.root.title(_WINDOW_TITLE)
+            self._file_menu.entryconfigure(self._export_menu_index, state="normal")
+            if error is None:
+                messagebox.showinfo("Export complete", f"The animation was saved to:\n{destination}", parent=self.root)
+            else:
+                messagebox.showerror("Export failed", error, parent=self.root)
+        self._export_poll_id = self.root.after(100, self._poll_export_results)
+
+
+def run() -> None:
+    root = tk.Tk()
+    ScribbleApp(root)
+    root.mainloop()
