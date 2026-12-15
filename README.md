@@ -14,6 +14,8 @@ You can also run `python -m scribble` with the project environment active.
 
 ## Use
 
-Choose **File > New** (or press **Ctrl+N**), type your text, and select **Write on board**. The hand follows each character as it is revealed in the bundled Architects Daughter font; long text wraps and the board can be scrolled. When writing finishes, the marker moves to the visible board's bottom-right corner and stays there while you scroll or resize the window. 
+Choose **File > New** (or press **Ctrl+N**), type your text, and select **Write on board**. The hand follows each character as it is revealed in the bundled Architects Daughter font; long text wraps and the board can be scrolled. When writing finishes, the marker moves to the visible board's bottom-right corner and stays there while you scroll or resize the window.
 
-Choose **File > Export as MP4...** to save a replay of the writing, including the marker movement, as an H.264 MPEG-4 video. Export replays the complete document from the beginning and follows long text vertically. Starting another document cancels the current on-screen animation. Blank documents leave the board clear and cannot be exported.
+Choose **File > Export as MP4...** to save a replay of the writing, including the marker movement, as an H.264 MPEG-4 video. Export replays the complete document from the beginning, follows long text vertically, and zooms out at the end to show all stages. Starting another document cancels the current on-screen animation. Blank documents leave the board clear and cannot be exported.
+
+For video panning, put `[up]`, `[down]`, `[left]`, or `[right]` at the start of a line before a text block; the cue may also be followed by text on the same line. For example, a `[right]` cue pans the video to a blank area on the right before writing that block. Cues are removed from the live board preview and only affect exported video. Ordinary bracketed text with an unrecognized cue is written as entered.

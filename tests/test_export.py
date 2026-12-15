@@ -6,11 +6,118 @@ from unittest.mock import patch
 import imageio_ffmpeg
 from PIL import Image
 
-from scribble.export import animation_frames, export_animation_mp4
-from scribble.layout import layout_text
+from scribble.export import _plan_stage_placements, animation_frames, export_animation_mp4
+from scribble.layout import layout_document, layout_text
 
 
 class AnimationExportTests(unittest.TestCase):
+    def test_stage_direction_pans_to_blank_space_and_finally_fits_all_blocks(self) -> None:
+        document = layout_document("A\n[right]\nB", max_width=180, left=20, top=20)
+        transparent_hand = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
+        frames = list(animation_frames(document, (240, 180), hand_image=transparent_hand))
+
+        def ink_bounds(frame: Image.Image) -> tuple[int, int, int, int] | None:
+            ink = [
+                (x, y)
+                for y in range(frame.height)
+                for x in range(frame.width)
+                if all(channel < 100 for channel in frame.getpixel((x, y)))
+            ]
+            if not ink:
+                return None
+            return (
+                min(x for x, _ in ink),
+                min(y for _, y in ink),
+                max(x for x, _ in ink) + 1,
+                max(y for _, y in ink) + 1,
+            )
+
+        self.assertTrue(any(ink_bounds(frame) is None for frame in frames[10:-20]))
+        final_bounds = ink_bounds(frames[-1])
+        self.assertIsNotNone(final_bounds)
+        assert final_bounds is not None
+        self.assertGreater(final_bounds[2] - final_bounds[0], 100)
+        self.assertGreater(final_bounds[0], 0)
+        self.assertLess(final_bounds[2], frames[-1].width)
+
+    def test_all_directions_find_blank_destinations_and_long_blocks_follow_vertically(self) -> None:
+        document = layout_document(
+            "A\n[right] B\n[down] C\n[left] D\n[up] E",
+            max_width=180,
+            left=20,
+            top=20,
+        )
+        placements = _plan_stage_placements(document, (240, 180))
+
+        self.assertGreater(placements[1].camera[0], placements[0].camera[0])
+        self.assertGreater(placements[2].camera[1], placements[1].camera_after_writing[1])
+        self.assertLess(placements[3].camera[0], placements[2].camera[0])
+        self.assertLess(placements[4].camera[1], placements[3].camera[1])
+
+        occupied: list[tuple[float, float, float, float]] = []
+        for placement in placements:
+            if occupied:
+                viewport = (
+                    placement.camera[0],
+                    placement.camera[1],
+                    placement.camera[0] + 240,
+                    placement.camera[1] + 180,
+                )
+                self.assertFalse(
+                    any(
+                        left < viewport[2] and right > viewport[0] and top < viewport[3] and bottom > viewport[1]
+                        for left, top, right, bottom in occupied
+                    )
+                )
+            for glyph in placement.block.layout.glyphs:
+                bounds = glyph.image.getchannel("A").getbbox()
+                if bounds is not None:
+                    left, top, right, bottom = bounds
+                    occupied.append(
+                        (
+                            placement.origin[0] + glyph.x + left,
+                            placement.origin[1] + glyph.y + top,
+                            placement.origin[0] + glyph.x + right,
+                            placement.origin[1] + glyph.y + bottom,
+                        )
+                    )
+
+        long_document = layout_document("A\n" * 20 + "A\n[right] B", max_width=180, left=20, top=20)
+        long_placements = _plan_stage_placements(long_document, (240, 180))
+        self.assertGreater(long_placements[0].camera_after_writing[1], long_placements[0].camera[1])
+
+    def test_stage_document_encodes_as_decodable_mp4(self) -> None:
+        document = layout_document("A\n[right] B", max_width=120, left=12, top=12)
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "stages.mp4"
+            export_animation_mp4(document, (160, 120), destination)
+
+            reader = imageio_ffmpeg.read_frames(str(destination))
+            try:
+                metadata = next(reader)
+                frame = next(reader)
+            finally:
+                reader.close()
+            self.assertEqual(metadata["size"], (160, 120))
+            self.assertEqual(len(frame), 160 * 120 * 3)
+
+    def test_document_without_stage_cues_keeps_the_regular_replay(self) -> None:
+        document = layout_document("A", max_width=200, left=20, top=20)
+        hand = Image.new("RGBA", (8, 8), (255, 0, 0, 255))
+
+        document_frames = list(animation_frames(document, (160, 120), hand_image=hand))
+        layout_frames = list(animation_frames(document.preview, (160, 120), hand_image=hand))
+
+        self.assertFalse(document.has_stage_directions)
+        self.assertEqual([frame.tobytes() for frame in document_frames], [frame.tobytes() for frame in layout_frames])
+
+    def test_direction_cue_without_text_does_not_export(self) -> None:
+        document = layout_document("[right]", max_width=200)
+
+        self.assertEqual(document.preview.glyphs, ())
+        with self.assertRaisesRegex(ValueError, "There is no writing"):
+            list(animation_frames(document, (160, 120)))
+
     def test_frames_reveal_text_then_park_the_hand_in_the_bottom_right(self) -> None:
         layout = layout_text("A", max_width=300, left=20, top=20)
         hand = Image.new("RGBA", (8, 8), (255, 0, 0, 255))

@@ -2,6 +2,7 @@ import math
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+import re
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -33,6 +34,29 @@ class TextLayout:
     line_count: int
 
 
+@dataclass(frozen=True)
+class StageText:
+    direction: str | None
+    text: str
+
+
+@dataclass(frozen=True)
+class StageLayoutBlock:
+    direction: str | None
+    text: str
+    layout: TextLayout
+
+
+@dataclass(frozen=True)
+class DocumentLayout:
+    preview: TextLayout
+    blocks: tuple[StageLayoutBlock, ...]
+
+    @property
+    def has_stage_directions(self) -> bool:
+        return any(block.direction is not None for block in self.blocks)
+
+
 @lru_cache(maxsize=4)
 def _font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(str(_FONT_PATH), size)
@@ -46,6 +70,46 @@ def _render_glyph(character: str, font: ImageFont.FreeTypeFont) -> tuple[Image.I
     image = Image.new("RGBA", (width, ascent + descent), (0, 0, 0, 0))
     ImageDraw.Draw(image).text((-left, ascent), character, font=font, fill=_INK_COLOR, anchor="ls")
     return image, advance
+
+
+_STAGE_CUE = re.compile(r"^\s*\[(up|down|left|right)\]\s*(.*)$", re.IGNORECASE)
+
+
+def parse_stage_directions(text: str) -> tuple[StageText, ...]:
+    """Split input into text blocks, treating direction cues as block prefixes."""
+    blocks: list[StageText] = []
+    lines: list[str] = []
+    direction: str | None = None
+
+    def finish_block() -> None:
+        content = "\n".join(lines).strip()
+        if content:
+            blocks.append(StageText(direction, content))
+        lines.clear()
+
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    for line in normalized.split("\n"):
+        cue = _STAGE_CUE.match(line)
+        if cue is not None:
+            finish_block()
+            direction = cue.group(1).lower()
+            if cue.group(2):
+                lines.append(cue.group(2))
+        else:
+            lines.append(line)
+    finish_block()
+    return tuple(blocks)
+
+
+def layout_document(text: str, max_width: float, **layout_options: float) -> DocumentLayout:
+    """Build cue-free live preview and individual layouts for video stages."""
+    blocks = tuple(
+        StageLayoutBlock(stage.direction, stage.text, layout_text(stage.text, max_width, **layout_options))
+        for stage in parse_stage_directions(text)
+    )
+    preview_text = "\n\n".join(block.text for block in blocks)
+    preview = layout_text(preview_text, max_width, **layout_options)
+    return DocumentLayout(preview, blocks)
 
 
 def layout_text(

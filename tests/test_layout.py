@@ -1,6 +1,6 @@
 import unittest
 
-from scribble.layout import layout_text
+from scribble.layout import layout_document, layout_text, parse_stage_directions
 
 
 class TextLayoutTests(unittest.TestCase):
@@ -42,6 +42,38 @@ class TextLayoutTests(unittest.TestCase):
         self.assertEqual(layout.strokes, ())
         self.assertEqual(layout.glyphs, ())
         self.assertEqual(layout.line_count, 0)
+
+    def test_stage_directions_split_blocks_and_are_removed_from_preview(self) -> None:
+        document = layout_document(
+            "This is a test. This is only a test.\n\n[right]\nEvery good boy does fine.",
+            max_width=500,
+        )
+
+        self.assertEqual(
+            [(block.direction, block.text) for block in document.blocks],
+            [
+                (None, "This is a test. This is only a test."),
+                ("right", "Every good boy does fine."),
+            ],
+        )
+        self.assertEqual(
+            "".join(glyph.character for glyph in document.preview.glyphs),
+            "Thisisatest.Thisisonlyatest.Everygoodboydoesfine.",
+        )
+        self.assertTrue(document.has_stage_directions)
+
+    def test_stage_cues_can_prefix_text_and_empty_blocks_are_ignored(self) -> None:
+        blocks = parse_stage_directions("[down] Second block\n[left]\n[up] Third block")
+
+        self.assertEqual(
+            [(block.direction, block.text) for block in blocks],
+            [("down", "Second block"), ("up", "Third block")],
+        )
+
+    def test_unrecognized_bracketed_text_remains_ordinary_text(self) -> None:
+        blocks = parse_stage_directions("[center] Keep this text")
+
+        self.assertEqual([(block.direction, block.text) for block in blocks], [(None, "[center] Keep this text")])
 
 
 if __name__ == "__main__":

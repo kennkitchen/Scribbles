@@ -9,7 +9,7 @@ from PIL import ImageTk
 
 from .animation import StrokeAnimator
 from .export import export_animation_mp4
-from .layout import Point, TextLayout, layout_text
+from .layout import DocumentLayout, Point, TextLayout, layout_document
 from .style import (
     HAND_IMAGE,
     HAND_PARK_DELAY_MS,
@@ -56,6 +56,7 @@ class ScribbleApp:
         self._glyph_items: dict[int, int] = {}
         self._tk_glyph_images: dict[int, ImageTk.PhotoImage] = {}
         self._current_layout: TextLayout | None = None
+        self._current_document: DocumentLayout | None = None
         self._hand_image = self._load_hand_image()
         self._hand_item = self.canvas.create_image(0, 0, anchor="nw", image=self._hand_image, state="hidden")
         self._hint_item = self.canvas.create_text(
@@ -125,14 +126,19 @@ class ScribbleApp:
 
         text_input = tk.Text(dialog, wrap="word", width=58, height=12, undo=True)
         text_input.grid(row=0, column=0, columnspan=2, padx=12, pady=(12, 8), sticky="nsew")
+        ttk.Label(
+            dialog,
+            text="Optional video panning: start a line with [up], [down], [left], or [right], alone or followed by text.",
+            wraplength=480,
+        ).grid(row=1, column=0, columnspan=2, padx=12, pady=(0, 8), sticky="w")
         submit_button = ttk.Button(
             dialog,
             text="Write on board",
             command=lambda: self._submit_document(dialog, text_input),
         )
-        submit_button.grid(row=1, column=0, padx=12, pady=(0, 12), sticky="e")
+        submit_button.grid(row=2, column=0, padx=12, pady=(0, 12), sticky="e")
         ttk.Button(dialog, text="Cancel", command=dialog.destroy).grid(
-            row=1, column=1, padx=(0, 12), pady=(0, 12), sticky="e"
+            row=2, column=1, padx=(0, 12), pady=(0, 12), sticky="e"
         )
         text_input.focus_set()
         dialog.bind("<Control-Return>", lambda _event: self._submit_document(dialog, text_input))
@@ -149,6 +155,7 @@ class ScribbleApp:
         self._glyph_items.clear()
         self._tk_glyph_images.clear()
         self._current_layout = None
+        self._current_document = None
         self._hand_item = self.canvas.create_image(0, 0, anchor="nw", image=self._hand_image, state="hidden")
         self._hint_item = self.canvas.create_text(
             0,
@@ -163,7 +170,13 @@ class ScribbleApp:
             return
 
         usable_width = max(220, self.canvas.winfo_width() - 190)
-        layout = layout_text(text, usable_width)
+        document = layout_document(text, usable_width)
+        if not document.preview.glyphs:
+            self.canvas.configure(scrollregion=(0, 0, self.canvas.winfo_width(), self.canvas.winfo_height()))
+            self._center_hint()
+            return
+        self._current_document = document
+        layout = document.preview
         self._write_layout(layout)
 
     def _write_layout(self, layout: TextLayout) -> None:
@@ -252,8 +265,8 @@ class ScribbleApp:
         self.canvas.coords(self._hand_item, x, y)
 
     def export_document(self) -> None:
-        layout = self._current_layout
-        if layout is None or not layout.glyphs:
+        document = self._current_document
+        if document is None or not document.preview.glyphs:
             messagebox.showwarning("Nothing to export", "Write some text on the board before exporting.", parent=self.root)
             return
         if self._exporting:
@@ -278,7 +291,7 @@ class ScribbleApp:
 
         def export_in_background() -> None:
             try:
-                export_animation_mp4(layout, size, destination)
+                export_animation_mp4(document, size, destination)
             except Exception as error:
                 self._export_events.put((destination, f"{type(error).__name__}: {error}"))
             else:
