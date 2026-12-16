@@ -1,4 +1,5 @@
 # Scribbles
+![Static Badge](https://img.shields.io/badge/version-0.1.0-blue)
 
 Scribbles is a small desktop whiteboard app that animates typed text in the bundled Architects Daughter font as if a hand were writing it with a marker.
 
@@ -20,4 +21,6 @@ Use **File > Save** to save the input as a UTF-8 `.scrib` file; the first save a
 
 Choose **File > Export as MP4...** to save a replay of the writing, including the marker movement, as an H.264 MPEG-4 video. Export replays the complete document from the beginning, follows long text vertically, and zooms out at the end to show all stages. Starting another document cancels the current on-screen animation. Blank documents leave the board clear and cannot be exported.
 
-For video panning, put `[up]`, `[down]`, `[left]`, or `[right]` at the start of a line before a text block; the cue may also be followed by text on the same line. For example, a `[right]` cue pans the video to a blank area on the right before writing that block. Use `[pause]` to hold the current video frame for one second, or `[pause 2]`, `[pause 3]`, etc. for the specified number of seconds. Pause cues can appear inline or on their own line, including between sections. Video cues are removed from the live board preview and only affect exported video. Ordinary bracketed text with an unrecognized or invalid cue is written as entered.
+For video panning, put `[up]`, `[down]`, `[left]`, or `[right]` at the start of a line before a text block; the cue may also be followed by text on the same line. For example, a `[right]` cue pans the video to a blank area on the right before writing that block.
+
+Use `[pause]` to hold the current video frame for one second, or `[pause 2]`, `[pause 3]`, etc. for the specified number of seconds. Pause cues can appear inline or on their own line, including between sections. Video cues are removed from the live board preview and only affect exported video. Ordinary bracketed text with an unrecognized or invalid cue is written as entered.
