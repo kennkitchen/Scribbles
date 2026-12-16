@@ -52,6 +52,18 @@ class _StagePlacement:
     camera_after_writing: Point
 
 
+@dataclass(frozen=True)
+class _TimelineAction:
+    kind: str
+    block_index: int
+    start_time: float
+    end_time: float
+    start_camera: Point
+    end_camera: Point
+    start_tick: int = 0
+    end_tick: int = 0
+
+
 def _plan_stage_placements(document: DocumentLayout, size: tuple[int, int]) -> tuple[_StagePlacement, ...]:
     width, height = size
     gap = 72
@@ -126,28 +138,80 @@ def _staged_animation_frames(
     steps = ANIMATION_STEPS_PER_SEGMENT
     delay_seconds = ANIMATION_DELAY_MS / 1000
     pan_seconds_per_view = 0.65
-    actions: list[tuple[str, int, float, float, Point, Point]] = []
+    actions: list[_TimelineAction] = []
     clock = 0.0
     previous_camera = (0.0, 0.0)
     total_ticks = 0
+
+    def add_action(
+        kind: str,
+        block_index: int,
+        duration: float,
+        camera: Point,
+        *,
+        end_camera: Point | None = None,
+        start_tick: int = 0,
+        end_tick: int = 0,
+    ) -> None:
+        nonlocal clock
+        if duration <= 0:
+            return
+        actions.append(
+            _TimelineAction(
+                kind,
+                block_index,
+                clock,
+                clock + duration,
+                camera,
+                end_camera if end_camera is not None else camera,
+                start_tick,
+                end_tick,
+            )
+        )
+        clock += duration
+
     for block_index, placement in enumerate(placements):
         target_camera = placement.camera
         if block_index > 0:
             dx = target_camera[0] - previous_camera[0]
             dy = target_camera[1] - previous_camera[1]
             pan_duration = max(0.45, max(abs(dx) / width, abs(dy) / height) * pan_seconds_per_view)
-            actions.append(("pan", block_index, clock, clock + pan_duration, previous_camera, target_camera))
-            clock += pan_duration
+            add_action("pan", block_index, pan_duration, previous_camera, end_camera=target_camera)
 
         write_ticks = len(placement.block.layout.strokes) * steps
-        write_duration = write_ticks * delay_seconds
-        actions.append(("write", block_index, clock, clock + write_duration, target_camera, target_camera))
-        clock += write_duration
+        current_tick = 0
+        for pause in placement.block.pauses:
+            pause_tick = min(write_ticks, max(current_tick, pause.glyph_index * steps))
+            add_action(
+                "write",
+                block_index,
+                (pause_tick - current_tick) * delay_seconds,
+                target_camera,
+                start_tick=current_tick,
+                end_tick=pause_tick,
+            )
+            current_tick = pause_tick
+            add_action(
+                "pause",
+                block_index,
+                pause.seconds,
+                target_camera,
+                start_tick=current_tick,
+                end_tick=current_tick,
+            )
+        add_action(
+            "write",
+            block_index,
+            (write_ticks - current_tick) * delay_seconds,
+            target_camera,
+            start_tick=current_tick,
+            end_tick=write_ticks,
+        )
         total_ticks += write_ticks
         previous_camera = placement.camera_after_writing
 
     writing_end = clock
-    zoom_duration = 0.85
+    zoom_duration = 0.85 if document.has_stage_directions else 0.0
     park_duration = HAND_PARK_STEPS * HAND_PARK_DELAY_MS / 1000
     park_start = writing_end + zoom_duration
     duration = park_start + park_duration + _END_HOLD_SECONDS
@@ -177,11 +241,15 @@ def _staged_animation_frames(
     bounds_width = max(1.0, bounds[2] - bounds[0])
     bounds_height = max(1.0, bounds[3] - bounds[1])
     fit_margin = max(16, min(width, height) * 0.06)
-    final_scale = min(1.0, (width - 2 * fit_margin) / bounds_width, (height - 2 * fit_margin) / bounds_height)
-    final_offset = (
-        (width - bounds_width * final_scale) / 2 - bounds[0] * final_scale,
-        (height - bounds_height * final_scale) / 2 - bounds[1] * final_scale,
-    )
+    if document.has_stage_directions:
+        final_scale = min(1.0, (width - 2 * fit_margin) / bounds_width, (height - 2 * fit_margin) / bounds_height)
+        final_offset = (
+            (width - bounds_width * final_scale) / 2 - bounds[0] * final_scale,
+            (height - bounds_height * final_scale) / 2 - bounds[1] * final_scale,
+        )
+    else:
+        final_scale = 1.0
+        final_offset = (0.0, 0.0)
 
     hand = hand_image.copy().convert("RGBA")
     bounce_offset = hand_bounce_offset(total_ticks)
@@ -198,30 +266,41 @@ def _staged_animation_frames(
         active_block = 0
         active_ticks = 0
         is_panning = False
-        for action, block_index, start_time, end_time, start_camera, end_camera in actions:
-            if frame_time >= end_time:
-                active_block = block_index
-                if action == "write":
-                    active_ticks = len(placements[block_index].block.layout.strokes) * steps
-                    camera = placements[block_index].camera_after_writing
+        block_ticks = [0] * len(placements)
+        for action in actions:
+            if frame_time >= action.end_time:
+                active_block = action.block_index
+                if action.kind == "pan":
+                    camera = action.end_camera
+                    active_ticks = 0
                 else:
-                    camera = end_camera
+                    block_ticks[action.block_index] = action.end_tick
+                    active_ticks = action.end_tick
                 continue
-            if frame_time >= start_time:
-                active_block = block_index
-                if action == "pan":
-                    pan_progress = min(1.0, (frame_time - start_time) / (end_time - start_time))
+            if frame_time >= action.start_time:
+                active_block = action.block_index
+                if action.kind == "pan":
+                    pan_progress = min(
+                        1.0,
+                        (frame_time - action.start_time) / (action.end_time - action.start_time),
+                    )
                     camera = (
-                        start_camera[0] + (end_camera[0] - start_camera[0]) * pan_progress,
-                        start_camera[1] + (end_camera[1] - start_camera[1]) * pan_progress,
+                        action.start_camera[0]
+                        + (action.end_camera[0] - action.start_camera[0]) * pan_progress,
+                        action.start_camera[1]
+                        + (action.end_camera[1] - action.start_camera[1]) * pan_progress,
                     )
                     is_panning = True
-                else:
+                elif action.kind == "write":
                     active_ticks = min(
-                        len(placements[block_index].block.layout.strokes) * steps,
-                        max(0, math.floor((frame_time - start_time) / delay_seconds + 1e-9)),
+                        action.end_tick,
+                        action.start_tick
+                        + max(0, math.floor((frame_time - action.start_time) / delay_seconds + 1e-9)),
                     )
-                    camera = placements[block_index].camera
+                    block_ticks[action.block_index] = active_ticks
+                else:
+                    active_ticks = action.start_tick
+                    block_ticks[action.block_index] = active_ticks
                 break
 
         active_placement = placements[active_block]
@@ -262,21 +341,15 @@ def _staged_animation_frames(
                 active_placement.camera[1] + max(0.0, local_hand[1] - height * 0.72),
             )
 
-        zoom = min(1.0, max(0.0, (frame_time - writing_end) / zoom_duration))
+        zoom = (
+            min(1.0, max(0.0, (frame_time - writing_end) / zoom_duration))
+            if zoom_duration
+            else 0.0
+        )
         camera_scale = 1.0 + (final_scale - 1.0) * zoom
         frame = Image.new("RGBA", (width, height), (*BOARD_COLOR, 255))
-        write_actions = {action[1]: action for action in actions if action[0] == "write"}
         for block_index, placement in enumerate(placements):
-            write_action = write_actions[block_index]
-            if frame_time < write_action[2]:
-                continue
-            if frame_time < write_action[3]:
-                ticks = min(
-                    len(placement.block.layout.strokes) * steps,
-                    max(0, math.floor((frame_time - write_action[2]) / delay_seconds + 1e-9)),
-                )
-            else:
-                ticks = len(placement.block.layout.strokes) * steps
+            ticks = block_ticks[block_index]
             for glyph_index, glyph in enumerate(placement.block.layout.glyphs):
                 progress = min(1.0, max(0.0, (ticks - glyph_index * steps) / steps))
                 if progress <= 0:
@@ -329,7 +402,7 @@ def animation_frames(
     if isinstance(layout, DocumentLayout):
         if not layout.preview.strokes or not layout.preview.glyphs:
             raise ValueError("There is no writing to export.")
-        if layout.has_stage_directions:
+        if layout.has_stage_directions or layout.has_pauses:
             hand = hand_image.copy() if hand_image is not None else _load_hand_image()
             if hand.mode != "RGBA":
                 hand = hand.convert("RGBA")

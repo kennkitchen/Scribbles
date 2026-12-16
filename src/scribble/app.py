@@ -128,7 +128,10 @@ class ScribbleApp:
         text_input.grid(row=0, column=0, columnspan=2, padx=12, pady=(12, 8), sticky="nsew")
         ttk.Label(
             dialog,
-            text="Optional video panning: start a line with [up], [down], [left], or [right], alone or followed by text.",
+            text=(
+                "Optional video cues: start a line with [up], [down], [left], or [right] to pan; "
+                "use [pause] or [pause 2] to pause for seconds."
+            ),
             wraplength=480,
         ).grid(row=1, column=0, columnspan=2, padx=12, pady=(0, 8), sticky="w")
         submit_button = ttk.Button(

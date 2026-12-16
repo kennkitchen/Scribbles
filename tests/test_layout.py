@@ -75,6 +75,29 @@ class TextLayoutTests(unittest.TestCase):
 
         self.assertEqual([(block.direction, block.text) for block in blocks], [(None, "[center] Keep this text")])
 
+    def test_pause_cues_are_removed_and_recorded_at_their_glyph_positions(self) -> None:
+        document = layout_document("A[pause] B\n[pause 2]\nC[pause 3]", max_width=500)
+
+        self.assertEqual("".join(glyph.character for glyph in document.preview.glyphs), "ABC")
+        self.assertEqual(
+            [(pause.glyph_index, pause.seconds) for pause in document.blocks[0].pauses],
+            [(1, 1), (2, 2), (3, 3)],
+        )
+        self.assertTrue(document.has_pauses)
+
+    def test_pause_cues_keep_their_order_around_direction_cues(self) -> None:
+        document = layout_document("A\n[pause 2]\n[right] [pause]B", max_width=300)
+
+        self.assertEqual([(block.direction, block.text) for block in document.blocks], [(None, "A"), ("right", "B")])
+        self.assertEqual([(pause.glyph_index, pause.seconds) for pause in document.blocks[0].pauses], [(1, 2)])
+        self.assertEqual([(pause.glyph_index, pause.seconds) for pause in document.blocks[1].pauses], [(0, 1)])
+
+    def test_invalid_pause_cues_remain_ordinary_text(self) -> None:
+        blocks = parse_stage_directions("[pause 0] [pause 1.5] [pause -2]")
+
+        self.assertEqual(blocks[0].text, "[pause 0] [pause 1.5] [pause -2]")
+        self.assertEqual(blocks[0].pauses, ())
+
 
 if __name__ == "__main__":
     unittest.main()

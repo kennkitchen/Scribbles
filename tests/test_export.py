@@ -118,6 +118,46 @@ class AnimationExportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "There is no writing"):
             list(animation_frames(document, (160, 120)))
 
+    def test_pause_only_document_does_not_export(self) -> None:
+        document = layout_document("[pause 2]", max_width=200)
+
+        self.assertEqual(document.preview.glyphs, ())
+        with self.assertRaisesRegex(ValueError, "There is no writing"):
+            list(animation_frames(document, (160, 120)))
+
+    def test_pause_holds_the_same_frame_then_resumes_writing(self) -> None:
+        document = layout_document("A[pause 2]B", max_width=200, left=20, top=20)
+        hand = Image.new("RGBA", (8, 8), (255, 0, 0, 255))
+        frames = list(animation_frames(document, (160, 120), fps=10, hand_image=hand))
+
+        self.assertEqual(frames[2].tobytes(), frames[20].tobytes())
+        self.assertNotEqual(frames[20].tobytes(), frames[22].tobytes())
+
+    def test_pause_before_direction_cue_happens_before_the_pan(self) -> None:
+        document = layout_document("A\n[pause 2]\n[right]B", max_width=180, left=20, top=20)
+        placements = _plan_stage_placements(document, (240, 180))
+        hand = Image.new("RGBA", (8, 8), (255, 0, 0, 255))
+        frames = list(animation_frames(document, (240, 180), fps=10, hand_image=hand))
+
+        self.assertEqual(frames[20].tobytes(), frames[21].tobytes())
+        self.assertNotEqual(frames[21].tobytes(), frames[22].tobytes())
+        self.assertNotEqual(placements[0].camera, placements[1].camera)
+
+    def test_pause_is_included_in_encoded_video_duration(self) -> None:
+        document = layout_document("A[pause 2]B", max_width=120, left=12, top=12)
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "paused.mp4"
+            export_animation_mp4(document, (160, 120), destination)
+
+            reader = imageio_ffmpeg.read_frames(str(destination))
+            try:
+                metadata = next(reader)
+                frame_count = sum(1 for _ in reader)
+            finally:
+                reader.close()
+
+        self.assertGreaterEqual(frame_count / metadata["fps"], 2.0)
+
     def test_frames_reveal_text_then_park_the_hand_in_the_bottom_right(self) -> None:
         layout = layout_text("A", max_width=300, left=20, top=20)
         hand = Image.new("RGBA", (8, 8), (255, 0, 0, 255))

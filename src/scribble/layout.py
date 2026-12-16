@@ -35,9 +35,16 @@ class TextLayout:
 
 
 @dataclass(frozen=True)
+class StagePause:
+    glyph_index: int
+    seconds: int
+
+
+@dataclass(frozen=True)
 class StageText:
     direction: str | None
     text: str
+    pauses: tuple[StagePause, ...]
 
 
 @dataclass(frozen=True)
@@ -45,6 +52,7 @@ class StageLayoutBlock:
     direction: str | None
     text: str
     layout: TextLayout
+    pauses: tuple[StagePause, ...]
 
 
 @dataclass(frozen=True)
@@ -55,6 +63,10 @@ class DocumentLayout:
     @property
     def has_stage_directions(self) -> bool:
         return any(block.direction is not None for block in self.blocks)
+
+    @property
+    def has_pauses(self) -> bool:
+        return any(block.pauses for block in self.blocks)
 
 
 @lru_cache(maxsize=4)
@@ -73,19 +85,60 @@ def _render_glyph(character: str, font: ImageFont.FreeTypeFont) -> tuple[Image.I
 
 
 _STAGE_CUE = re.compile(r"^\s*\[(up|down|left|right)\]\s*(.*)$", re.IGNORECASE)
+_PAUSE_CUE = re.compile(r"\[pause(?:\s+(\d+))?\]", re.IGNORECASE)
 
 
 def parse_stage_directions(text: str) -> tuple[StageText, ...]:
-    """Split input into text blocks, treating direction cues as block prefixes."""
+    """Split input into text blocks, removing recognized video directives."""
     blocks: list[StageText] = []
-    lines: list[str] = []
+    parts: list[str] = []
+    pauses: list[StagePause] = []
     direction: str | None = None
+    glyph_count = 0
+    line_started = False
+
+    def append_text(value: str) -> None:
+        nonlocal glyph_count
+        parts.append(value)
+        glyph_count += sum(not character.isspace() for character in value)
+
+    def process_line(line: str, *, is_direction_line: bool = False) -> None:
+        nonlocal line_started
+        tokens: list[tuple[str, int | None]] = []
+        cursor = 0
+        for cue in _PAUSE_CUE.finditer(line):
+            tokens.append((line[cursor:cue.start()], None))
+            seconds = int(cue.group(1)) if cue.group(1) is not None else 1
+            tokens.append((cue.group(0), seconds if seconds > 0 else None))
+            cursor = cue.end()
+        tokens.append((line[cursor:], None))
+        has_pause = any(seconds is not None for _, seconds in tokens)
+        line_text = "".join(value for value, seconds in tokens if seconds is None)
+        pause_only = has_pause and not line_text.strip()
+
+        if not is_direction_line and not pause_only:
+            if line_started:
+                append_text("\n")
+            line_started = True
+
+        for value, seconds in tokens:
+            if seconds is None:
+                if not pause_only:
+                    append_text(value)
+            else:
+                pauses.append(StagePause(glyph_count, seconds))
+        if is_direction_line and line_text.strip():
+            line_started = True
 
     def finish_block() -> None:
-        content = "\n".join(lines).strip()
+        nonlocal glyph_count, line_started
+        content = "".join(parts).strip()
         if content:
-            blocks.append(StageText(direction, content))
-        lines.clear()
+            blocks.append(StageText(direction, content, tuple(pauses)))
+        parts.clear()
+        pauses.clear()
+        glyph_count = 0
+        line_started = False
 
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     for line in normalized.split("\n"):
@@ -93,10 +146,9 @@ def parse_stage_directions(text: str) -> tuple[StageText, ...]:
         if cue is not None:
             finish_block()
             direction = cue.group(1).lower()
-            if cue.group(2):
-                lines.append(cue.group(2))
+            process_line(cue.group(2), is_direction_line=True)
         else:
-            lines.append(line)
+            process_line(line)
     finish_block()
     return tuple(blocks)
 
@@ -104,7 +156,7 @@ def parse_stage_directions(text: str) -> tuple[StageText, ...]:
 def layout_document(text: str, max_width: float, **layout_options: float) -> DocumentLayout:
     """Build cue-free live preview and individual layouts for video stages."""
     blocks = tuple(
-        StageLayoutBlock(stage.direction, stage.text, layout_text(stage.text, max_width, **layout_options))
+        StageLayoutBlock(stage.direction, stage.text, layout_text(stage.text, max_width, **layout_options), stage.pauses)
         for stage in parse_stage_directions(text)
     )
     preview_text = "\n\n".join(block.text for block in blocks)
