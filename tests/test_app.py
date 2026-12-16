@@ -1,0 +1,166 @@
+import tempfile
+import tkinter as tk
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from scribble.app import ScribbleApp
+
+
+class ScribbleAppFileTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.app = ScribbleApp(self.root)
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+
+    def tearDown(self) -> None:
+        self.root.destroy()
+
+    def _editor_value(self) -> str:
+        assert self.app._editor_text is not None
+        return self.app._editor_text.get("1.0", "end-1c")
+
+    def test_save_as_writes_utf8_content_with_scrib_extension(self) -> None:
+        destination = Path(self.temp_dir.name) / "notes.txt"
+        self.app.new_document()
+        assert self.app._editor_text is not None
+        content = "Hello, café!\n[right]\nMore text\n"
+        self.app._editor_text.insert("1.0", content)
+
+        with patch("scribble.app.filedialog.asksaveasfilename", return_value=str(destination)):
+            self.app.save_as_document()
+
+        saved_path = destination.with_suffix(".scrib")
+        self.assertEqual(saved_path.read_bytes(), content.encode("utf-8"))
+        self.assertEqual(self.app._document_path, saved_path)
+        self.assertEqual(self._editor_value(), content)
+
+    def test_save_reuses_associated_path_and_saves_current_editor_contents(self) -> None:
+        destination = Path(self.temp_dir.name) / "draft.scrib"
+        self.app.new_document()
+        assert self.app._editor_text is not None
+        self.app._editor_text.insert("1.0", "first")
+        with patch("scribble.app.filedialog.asksaveasfilename", return_value=str(destination)):
+            self.app.save_document()
+
+        self.app._editor_text.insert("end-1c", " update")
+        with patch("scribble.app.filedialog.asksaveasfilename") as save_dialog:
+            self.app.save_document()
+
+        save_dialog.assert_not_called()
+        self.assertEqual(destination.read_text(encoding="utf-8"), "first update")
+
+    def test_load_populates_editor_and_preserves_original_line_endings_when_saved_unchanged(self) -> None:
+        source = Path(self.temp_dir.name) / "loaded.scrib"
+        original = "[right] café\r\n[pause 2]\r\n"
+        source.write_bytes(original.encode("utf-8"))
+
+        with patch("scribble.app.filedialog.askopenfilename", return_value=str(source)):
+            self.app.load_document()
+
+        self.assertEqual(self._editor_value(), original)
+        self.assertIsNone(self.app._current_document)
+        self.app.save_document()
+        self.assertEqual(source.read_bytes(), original.encode("utf-8"))
+
+    def test_submit_loaded_text_starts_writing_and_keeps_its_path(self) -> None:
+        source = Path(self.temp_dir.name) / "loaded.scrib"
+        source.write_text("Hello from a file", encoding="utf-8")
+        with patch("scribble.app.filedialog.askopenfilename", return_value=str(source)):
+            self.app.load_document()
+
+        assert self.app._editor_dialog is not None
+        assert self.app._editor_text is not None
+        self.app._submit_document(self.app._editor_dialog, self.app._editor_text)
+
+        self.assertEqual(self.app._source_text, "Hello from a file")
+        self.assertEqual(self.app._document_path, source)
+        self.assertIsNone(self.app._editor_text)
+        self.assertIsNotNone(self.app._current_document)
+
+    def test_save_as_always_prompts_even_when_a_path_is_associated(self) -> None:
+        first_path = Path(self.temp_dir.name) / "first.scrib"
+        second_path = Path(self.temp_dir.name) / "second.scrib"
+        self.app.new_document()
+        assert self.app._editor_text is not None
+        self.app._editor_text.insert("1.0", "saved")
+        with patch("scribble.app.filedialog.asksaveasfilename", return_value=str(first_path)):
+            self.app.save_document()
+
+        with patch("scribble.app.filedialog.asksaveasfilename", return_value=str(second_path)) as save_dialog:
+            self.app.save_as_document()
+
+        save_dialog.assert_called_once()
+        self.assertEqual(self.app._document_path, second_path)
+        self.assertTrue(second_path.exists())
+
+    def test_blank_and_whitespace_documents_can_be_saved(self) -> None:
+        blank_path = Path(self.temp_dir.name) / "blank.scrib"
+        whitespace_path = Path(self.temp_dir.name) / "whitespace.scrib"
+        self.app.new_document()
+
+        with patch("scribble.app.filedialog.asksaveasfilename", return_value=str(blank_path)):
+            self.app.save_document()
+        self.assertEqual(blank_path.read_bytes(), b"")
+
+        assert self.app._editor_text is not None
+        self.app._editor_text.insert("1.0", " \n\t ")
+        with patch("scribble.app.filedialog.asksaveasfilename", return_value=str(whitespace_path)):
+            self.app.save_as_document()
+        self.assertEqual(whitespace_path.read_bytes(), " \n\t ".encode("utf-8"))
+
+    def test_failed_save_keeps_the_existing_path_and_reports_an_error(self) -> None:
+        destination = Path(self.temp_dir.name) / "cannot-write.scrib"
+        destination.mkdir()
+        self.app.new_document()
+        assert self.app._editor_text is not None
+        self.app._editor_text.insert("1.0", "draft")
+
+        with (
+            patch("scribble.app.filedialog.asksaveasfilename", return_value=str(destination)),
+            patch("scribble.app.messagebox.showerror") as show_error,
+        ):
+            self.app.save_document()
+
+        show_error.assert_called_once()
+        self.assertIsNone(self.app._document_path)
+        self.assertIsNone(self.app._editor_path)
+        self.assertEqual(self._editor_value(), "draft")
+
+    def test_canceling_load_does_not_replace_open_editor(self) -> None:
+        self.app.new_document()
+        assert self.app._editor_text is not None
+        self.app._editor_text.insert("1.0", "keep this draft")
+
+        with patch("scribble.app.filedialog.askopenfilename", return_value=""):
+            self.app.load_document()
+
+        self.assertEqual(self._editor_value(), "keep this draft")
+
+    def test_load_error_reports_failure_without_replacing_editor(self) -> None:
+        self.app.new_document()
+        assert self.app._editor_text is not None
+        self.app._editor_text.insert("1.0", "keep this draft")
+
+        with (
+            patch("scribble.app.filedialog.askopenfilename", return_value=str(Path(self.temp_dir.name) / "missing.scrib")),
+            patch("scribble.app.messagebox.showerror") as show_error,
+        ):
+            self.app.load_document()
+
+        show_error.assert_called_once()
+        self.assertEqual(self._editor_value(), "keep this draft")
+
+    def test_canceling_editor_keeps_board_document_unchanged(self) -> None:
+        self.app.start_document("Existing board text")
+        current_layout = self.app._current_layout
+        self.app.new_document()
+        self.app._close_document_editor()
+
+        self.assertIs(self.app._current_layout, current_layout)
+
+
+if __name__ == "__main__":
+    unittest.main()

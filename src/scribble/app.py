@@ -30,6 +30,12 @@ class ScribbleApp:
         self.root.title(_WINDOW_TITLE)
         self.root.minsize(680, 460)
         self.root.geometry("940x680")
+        self._document_path: Path | None = None
+        self._source_text = ""
+        self._editor_dialog: tk.Toplevel | None = None
+        self._editor_text: tk.Text | None = None
+        self._editor_path: Path | None = None
+        self._editor_original_text = ""
         self._build_menu()
 
         board = ttk.Frame(root, padding=12)
@@ -73,7 +79,10 @@ class ScribbleApp:
             self._move_hand,
             self._animation_complete,
         )
-        self.root.bind("<Control-n>", lambda _event: self.new_document())
+        self.root.bind_all("<Control-n>", lambda _event: self.new_document())
+        self.root.bind_all("<Control-o>", lambda _event: self.load_document())
+        self.root.bind_all("<Control-s>", lambda _event: self.save_document())
+        self.root.bind_all("<Control-Shift-S>", lambda _event: self.save_as_document())
         self.root.bind("<Configure>", self._center_hint)
         self.canvas.bind("<Configure>", self._canvas_resized)
         self.canvas.configure(scrollregion=(0, 0, 940, 680))
@@ -84,6 +93,10 @@ class ScribbleApp:
         menu_bar = tk.Menu(self.root)
         self._file_menu = tk.Menu(menu_bar, tearoff=False)
         self._file_menu.add_command(label="New", accelerator="Ctrl+N", command=self.new_document)
+        self._file_menu.add_command(label="Load...", accelerator="Ctrl+O", command=self.load_document)
+        self._file_menu.add_command(label="Save", accelerator="Ctrl+S", command=self.save_document)
+        self._file_menu.add_command(label="Save As...", accelerator="Ctrl+Shift+S", command=self.save_as_document)
+        self._file_menu.add_separator()
         self._file_menu.add_command(label="Export as MP4...", command=self.export_document)
         self._export_menu_index = self._file_menu.index("end")
         self._file_menu.add_separator()
@@ -117,38 +130,133 @@ class ScribbleApp:
         self._position_parked_hand()
 
     def new_document(self) -> None:
-        dialog = tk.Toplevel(self.root)
-        dialog.title("New document")
-        dialog.transient(self.root)
-        dialog.minsize(420, 260)
-        dialog.columnconfigure(0, weight=1)
-        dialog.rowconfigure(0, weight=1)
+        self._show_document_editor("", None, "New document")
 
-        text_input = tk.Text(dialog, wrap="word", width=58, height=12, undo=True)
-        text_input.grid(row=0, column=0, columnspan=2, padx=12, pady=(12, 8), sticky="nsew")
-        ttk.Label(
-            dialog,
-            text=(
-                "Optional video cues: start a line with [up], [down], [left], or [right] to pan; "
-                "use [pause] or [pause 2] to pause for seconds."
-            ),
-            wraplength=480,
-        ).grid(row=1, column=0, columnspan=2, padx=12, pady=(0, 8), sticky="w")
-        submit_button = ttk.Button(
-            dialog,
-            text="Write on board",
-            command=lambda: self._submit_document(dialog, text_input),
+    def _show_document_editor(self, text: str, path: Path | None, title: str) -> None:
+        dialog = self._editor_dialog
+        if dialog is None or not dialog.winfo_exists():
+            dialog = tk.Toplevel(self.root)
+            dialog.transient(self.root)
+            dialog.minsize(420, 260)
+            dialog.columnconfigure(0, weight=1)
+            dialog.rowconfigure(0, weight=1)
+
+            text_input = tk.Text(dialog, wrap="word", width=58, height=12, undo=True)
+            text_input.grid(row=0, column=0, columnspan=2, padx=12, pady=(12, 8), sticky="nsew")
+            ttk.Label(
+                dialog,
+                text=(
+                    "Optional video cues: start a line with [up], [down], [left], or [right] to pan; "
+                    "use [pause] or [pause 2] to pause for seconds."
+                ),
+                wraplength=480,
+            ).grid(row=1, column=0, columnspan=2, padx=12, pady=(0, 8), sticky="w")
+            ttk.Button(
+                dialog,
+                text="Write on board",
+                command=lambda: self._submit_document(dialog, text_input),
+            ).grid(row=2, column=0, padx=12, pady=(0, 12), sticky="e")
+            ttk.Button(dialog, text="Cancel", command=self._close_document_editor).grid(
+                row=2, column=1, padx=(0, 12), pady=(0, 12), sticky="e"
+            )
+            dialog.bind("<Control-Return>", lambda _event: self._submit_document(dialog, text_input))
+            dialog.protocol("WM_DELETE_WINDOW", self._close_document_editor)
+            self._editor_dialog = dialog
+            self._editor_text = text_input
+
+        assert self._editor_text is not None
+        self._editor_text.delete("1.0", "end")
+        self._editor_text.insert("1.0", text)
+        self._editor_text.edit_modified(False)
+        self._editor_path = path
+        self._editor_original_text = text
+        dialog.title(title)
+        dialog.deiconify()
+        dialog.lift()
+        self._editor_text.focus_set()
+
+    def _editor_value(self) -> str:
+        if self._editor_text is None:
+            return self._source_text
+        if not self._editor_text.edit_modified():
+            return self._editor_original_text
+        return self._editor_text.get("1.0", "end-1c")
+
+    def _close_document_editor(self) -> None:
+        dialog = self._editor_dialog
+        self._editor_dialog = None
+        self._editor_text = None
+        self._editor_path = None
+        self._editor_original_text = ""
+        if dialog is not None and dialog.winfo_exists():
+            dialog.destroy()
+
+    def load_document(self) -> None:
+        selected_path = filedialog.askopenfilename(
+            parent=self.root,
+            title="Load document",
+            filetypes=(("Scribble documents", "*.scrib"),),
         )
-        submit_button.grid(row=2, column=0, padx=12, pady=(0, 12), sticky="e")
-        ttk.Button(dialog, text="Cancel", command=dialog.destroy).grid(
-            row=2, column=1, padx=(0, 12), pady=(0, 12), sticky="e"
-        )
-        text_input.focus_set()
-        dialog.bind("<Control-Return>", lambda _event: self._submit_document(dialog, text_input))
+        if not selected_path:
+            return
+        source = Path(selected_path)
+        try:
+            with source.open("r", encoding="utf-8", newline="") as document_file:
+                text = document_file.read()
+        except (OSError, UnicodeError) as error:
+            messagebox.showerror("Load failed", f"Could not load {source}:\n{error}", parent=self.root)
+            return
+        self._show_document_editor(text, source, f"Edit {source.name}")
+
+    def save_document(self) -> None:
+        self._save_document(save_as=False)
+
+    def save_as_document(self) -> None:
+        self._save_document(save_as=True)
+
+    def _save_document(self, *, save_as: bool) -> None:
+        editor_is_open = self._editor_text is not None
+        text = self._editor_value()
+        destination = self._editor_path if editor_is_open else self._document_path
+        if save_as or destination is None:
+            options: dict[str, str] = {}
+            if destination is not None:
+                options["initialdir"] = str(destination.parent)
+                options["initialfile"] = destination.name
+            selected_path = filedialog.asksaveasfilename(
+                parent=self.root,
+                title="Save document",
+                defaultextension=".scrib",
+                filetypes=(("Scribble documents", "*.scrib"),),
+                **options,
+            )
+            if not selected_path:
+                return
+            destination = Path(selected_path)
+        assert destination is not None
+        if destination.suffix.lower() != ".scrib":
+            destination = destination.with_suffix(".scrib")
+        try:
+            with destination.open("w", encoding="utf-8", newline="") as document_file:
+                document_file.write(text)
+        except (OSError, UnicodeError) as error:
+            messagebox.showerror("Save failed", f"Could not save {destination}:\n{error}", parent=self.root)
+            return
+
+        self._source_text = text
+        self._document_path = destination
+        if editor_is_open:
+            self._editor_path = destination
+            self._editor_original_text = text
+            assert self._editor_text is not None
+            self._editor_text.edit_modified(False)
 
     def _submit_document(self, dialog: tk.Toplevel, text_input: tk.Text) -> None:
-        self.start_document(text_input.get("1.0", "end-1c"))
-        dialog.destroy()
+        text = self._editor_value()
+        self._source_text = text
+        self._document_path = self._editor_path
+        self.start_document(text)
+        self._close_document_editor()
 
     def start_document(self, text: str) -> None:
         self.animator.cancel()
