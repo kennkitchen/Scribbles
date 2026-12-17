@@ -28,6 +28,8 @@ Use **Settings > Show hand?** to hide or show the hand in both the board preview
 
 Use **Settings > Zoom out at end?** to control whether exported MP4s zoom out to show all messages after writing. The option is checked by default; when unchecked, the video ends on the last written view.
 
+Use **Settings > Extra seconds at end:** to hold the final exported video view for an additional 0–9 seconds. The default is 0 seconds.
+
 Use Markdown-style `*italic*` or `_italic_` and `**bold**` or `__bold__` in the editor; combined formatting such as `***bold italic***` is supported. Unmatched markers are written literally, and prefix a marker with a backslash (for example, `\*` or `\_`) to write it literally. The original notation is preserved when documents are saved.
 
 Use **File > Save** to save the input as a UTF-8 `.scrib` file; the first save asks for a filename and location. **File > Save As...** always asks for a new filename, and **File > Load...** opens an existing `.scrib` file in the text editor. Select **Write on board** to animate loaded text; canceling the editor leaves the current board unchanged.

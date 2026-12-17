@@ -25,6 +25,11 @@ _FRAME_RATE = 30
 _END_HOLD_SECONDS = 0.75
 
 
+def _validate_extra_seconds_at_end(extra_seconds_at_end: int) -> None:
+    if type(extra_seconds_at_end) is not int or not 0 <= extra_seconds_at_end <= 9:
+        raise ValueError("Extra seconds at end must be an integer from 0 to 9.")
+
+
 def _load_hand_image() -> Image.Image:
     with Image.open(HAND_IMAGE) as image:
         image = image.convert("RGBA")
@@ -129,6 +134,7 @@ def _staged_animation_frames(
     hand_image: Image.Image | None,
     hand_tip: tuple[int, int],
     zoom_out_at_end: bool,
+    extra_seconds_at_end: int,
 ) -> Iterator[Image.Image]:
     width = max(2, size[0] + size[0] % 2)
     height = max(2, size[1] + size[1] % 2)
@@ -391,7 +397,11 @@ def _staged_animation_frames(
                 )
 
             _composite_clipped(frame, rendered_hand, hand_position)
-        yield frame.convert("RGB")
+        final_frame = frame.convert("RGB")
+        yield final_frame
+
+    for _ in range(extra_seconds_at_end * fps):
+        yield final_frame.copy()
 
 
 def animation_frames(
@@ -403,8 +413,10 @@ def animation_frames(
     hand_tip: tuple[int, int] = HAND_TIP,
     show_hand: bool = True,
     zoom_out_at_end: bool = True,
+    extra_seconds_at_end: int = 0,
 ) -> Iterator[Image.Image]:
     """Replay the board animation as viewport-sized RGB frames."""
+    _validate_extra_seconds_at_end(extra_seconds_at_end)
     if fps <= 0:
         raise ValueError("Frame rate must be positive.")
     if isinstance(layout, DocumentLayout):
@@ -423,6 +435,7 @@ def animation_frames(
                 hand_image=hand,
                 hand_tip=hand_tip,
                 zoom_out_at_end=zoom_out_at_end,
+                extra_seconds_at_end=extra_seconds_at_end,
             )
             return
         layout = layout.preview
@@ -505,7 +518,11 @@ def animation_frames(
                     round(parking_origin[1] + (target[1] - parking_origin[1]) * park_progress),
                 )
             _composite_clipped(frame, hand, hand_position)
-        yield frame.convert("RGB")
+        final_frame = frame.convert("RGB")
+        yield final_frame
+
+    for _ in range(extra_seconds_at_end * fps):
+        yield final_frame.copy()
 
 
 def _encode_frames(
@@ -516,6 +533,7 @@ def _encode_frames(
     *,
     show_hand: bool = True,
     zoom_out_at_end: bool = True,
+    extra_seconds_at_end: int = 0,
 ) -> None:
     width = max(2, size[0] + size[0] % 2)
     height = max(2, size[1] + size[1] % 2)
@@ -554,6 +572,7 @@ def _encode_frames(
             fps=fps,
             show_hand=show_hand,
             zoom_out_at_end=zoom_out_at_end,
+            extra_seconds_at_end=extra_seconds_at_end,
         ):
             process.stdin.write(frame.tobytes())
         process.stdin.close()
@@ -596,6 +615,7 @@ def export_animation_mp4(
     fps: int = _FRAME_RATE,
     show_hand: bool = True,
     zoom_out_at_end: bool = True,
+    extra_seconds_at_end: int = 0,
 ) -> None:
     """Encode a replayed animation to H.264 MP4, replacing the destination only on success."""
     preview = layout.preview if isinstance(layout, DocumentLayout) else layout
@@ -603,6 +623,7 @@ def export_animation_mp4(
         raise ValueError("There is no writing to export.")
     if fps <= 0:
         raise ValueError("Frame rate must be positive.")
+    _validate_extra_seconds_at_end(extra_seconds_at_end)
 
     destination_path = Path(destination)
     temporary_path: Path | None = None
@@ -621,6 +642,7 @@ def export_animation_mp4(
             fps,
             show_hand=show_hand,
             zoom_out_at_end=zoom_out_at_end,
+            extra_seconds_at_end=extra_seconds_at_end,
         )
         temporary_path.replace(destination_path)
     except BaseException:

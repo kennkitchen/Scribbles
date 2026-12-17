@@ -113,6 +113,68 @@ class AnimationExportTests(unittest.TestCase):
         self.assertEqual(len(final_frames), final_frame_index + 1)
         self.assertEqual(final_frames[-1].tobytes(), default_frames[final_frame_index].tobytes())
 
+    def test_extra_seconds_hold_the_final_regular_view_with_or_without_zoom_and_hand(self) -> None:
+        layout = layout_text("A", max_width=200, left=20, top=20)
+        hand = Image.new("RGBA", (8, 8), (255, 0, 0, 255))
+        fps = 7
+
+        for zoom_out_at_end in (False, True):
+            for show_hand in (False, True):
+                with self.subTest(zoom_out_at_end=zoom_out_at_end, show_hand=show_hand):
+                    settings = {
+                        "fps": fps,
+                        "hand_image": hand,
+                        "show_hand": show_hand,
+                        "zoom_out_at_end": zoom_out_at_end,
+                    }
+                    frames = list(animation_frames(layout, (160, 120), **settings))
+                    held_frames = list(
+                        animation_frames(layout, (160, 120), extra_seconds_at_end=2, **settings)
+                    )
+
+                    self.assertEqual(len(held_frames), len(frames) + 2 * fps)
+                    self.assertTrue(
+                        all(frame.tobytes() == frames[-1].tobytes() for frame in held_frames[-2 * fps :])
+                    )
+
+    def test_extra_seconds_hold_the_final_staged_view_with_or_without_zoom_and_hand(self) -> None:
+        document = layout_document("A\n[right] B[pause 1]", max_width=180, left=20, top=20)
+        hand = Image.new("RGBA", (8, 8), (255, 0, 0, 255))
+        fps = 5
+
+        for zoom_out_at_end in (False, True):
+            for show_hand in (False, True):
+                with self.subTest(zoom_out_at_end=zoom_out_at_end, show_hand=show_hand):
+                    settings = {
+                        "fps": fps,
+                        "hand_image": hand,
+                        "show_hand": show_hand,
+                        "zoom_out_at_end": zoom_out_at_end,
+                    }
+                    frames = list(animation_frames(document, (160, 120), **settings))
+                    held_frames = list(
+                        animation_frames(document, (160, 120), extra_seconds_at_end=1, **settings)
+                    )
+
+                    self.assertEqual(len(held_frames), len(frames) + fps)
+                    self.assertTrue(
+                        all(frame.tobytes() == frames[-1].tobytes() for frame in held_frames[-fps:])
+                    )
+
+    def test_extra_seconds_at_end_must_be_an_integer_from_zero_to_nine(self) -> None:
+        layout = layout_text("A", max_width=200)
+        for invalid_value in (-1, 10, 1.5, True):
+            with self.subTest(invalid_value=invalid_value):
+                with self.assertRaisesRegex(ValueError, "integer from 0 to 9"):
+                    list(animation_frames(layout, (160, 120), extra_seconds_at_end=invalid_value))
+                with self.assertRaisesRegex(ValueError, "integer from 0 to 9"):
+                    export_animation_mp4(
+                        layout,
+                        (160, 120),
+                        "unused.mp4",
+                        extra_seconds_at_end=invalid_value,
+                    )
+
     def test_zoom_disabled_setting_shortens_encoded_staged_video(self) -> None:
         document = layout_document("A\n[right] B", max_width=120, left=12, top=12)
         with tempfile.TemporaryDirectory() as directory:
@@ -301,6 +363,33 @@ class AnimationExportTests(unittest.TestCase):
                 reader.close()
 
         self.assertGreaterEqual(frame_count / metadata["fps"], 2.0)
+
+    def test_extra_seconds_are_included_in_encoded_video_duration(self) -> None:
+        layout = layout_text("A", max_width=120, left=12, top=12)
+        fps = 7
+        expected_frame_count = len(
+            list(animation_frames(layout, (160, 120), fps=fps, show_hand=False, extra_seconds_at_end=2))
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "extra-hold.mp4"
+            export_animation_mp4(
+                layout,
+                (160, 120),
+                destination,
+                fps=fps,
+                show_hand=False,
+                extra_seconds_at_end=2,
+            )
+
+            reader = imageio_ffmpeg.read_frames(str(destination))
+            try:
+                metadata = next(reader)
+                frame_count = sum(1 for _ in reader)
+            finally:
+                reader.close()
+
+        self.assertEqual(frame_count, expected_frame_count)
+        self.assertEqual(metadata["fps"], fps)
 
     def test_frames_reveal_text_then_park_the_hand_in_the_bottom_right(self) -> None:
         layout = layout_text("A", max_width=300, left=20, top=20)

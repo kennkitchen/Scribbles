@@ -27,6 +27,13 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.assertEqual(self.app._settings_menu.entrycget(0, "label"), "Show hand?")
         self.assertTrue(self.app._zoom_out_at_end_var.get())
         self.assertEqual(self.app._settings_menu.entrycget(1, "label"), "Zoom out at end?")
+        self.assertEqual(self.app._extra_seconds_at_end_var.get(), 0)
+        self.assertEqual(self.app._settings_menu.entrycget(2, "label"), "Extra seconds at end:")
+        self.assertEqual(self.app._extra_seconds_menu.index("end"), 9)
+        for seconds in range(10):
+            self.app._extra_seconds_menu.invoke(seconds)
+            self.assertEqual(self.app._extra_seconds_at_end_var.get(), seconds)
+        self.app._extra_seconds_menu.invoke(0)
         self.app._settings_menu.invoke(1)
         self.assertFalse(self.app._zoom_out_at_end_var.get())
         self.app._settings_menu.invoke(1)
@@ -63,6 +70,7 @@ class ScribbleAppFileTests(unittest.TestCase):
         assert document is not None
         self.app._show_hand_var.set(False)
         self.app._zoom_out_at_end_var.set(False)
+        self.app._extra_seconds_at_end_var.set(7)
         thread_args: dict[str, object] = {}
 
         class DeferredThread:
@@ -81,6 +89,7 @@ class ScribbleAppFileTests(unittest.TestCase):
             self.app.export_document()
             self.app._show_hand_var.set(True)
             self.app._zoom_out_at_end_var.set(True)
+            self.app._extra_seconds_at_end_var.set(0)
             target = thread_args["target"]
             assert callable(target)
             target()
@@ -91,6 +100,7 @@ class ScribbleAppFileTests(unittest.TestCase):
             destination,
             show_hand=False,
             zoom_out_at_end=False,
+            extra_seconds_at_end=7,
         )
 
     def test_save_as_writes_utf8_content_with_scrib_extension(self) -> None:
