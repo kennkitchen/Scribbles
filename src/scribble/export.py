@@ -126,7 +126,7 @@ def _staged_animation_frames(
     size: tuple[int, int],
     *,
     fps: int,
-    hand_image: Image.Image,
+    hand_image: Image.Image | None,
     hand_tip: tuple[int, int],
 ) -> Iterator[Image.Image]:
     width = max(2, size[0] + size[0] % 2)
@@ -251,7 +251,6 @@ def _staged_animation_frames(
         final_scale = 1.0
         final_offset = (0.0, 0.0)
 
-    hand = hand_image.copy().convert("RGBA")
     bounce_offset = hand_bounce_offset(total_ticks)
 
     def frame_point(world: Point, camera: Point, scale: float, zoom: float) -> Point:
@@ -361,30 +360,34 @@ def _staged_animation_frames(
                 screen_position = frame_point(world_position, camera, camera_scale, zoom)
                 _composite_clipped(frame, crop, (round(screen_position[0]), round(screen_position[1])))
 
-        hand_scale = camera_scale
-        rendered_hand = _scale_image(hand, hand_scale)
-        hand_tip_world = (hand_world[0], hand_world[1] + current_bounce)
-        hand_screen_tip = frame_point(hand_tip_world, camera, camera_scale, zoom)
-        hand_position = (
-            round(hand_screen_tip[0] - hand_tip[0] * hand_scale),
-            round(hand_screen_tip[1] - hand_tip[1] * hand_scale),
-        )
-
-        if frame_time >= park_start:
-            park_progress = min(1.0, max(0.0, (frame_time - park_start) / park_duration))
-            final_camera = (0.0, 0.0)
-            parked_tip = frame_point(hand_tip_world, final_camera, final_scale, 1.0)
-            park_origin = (
-                parked_tip[0] - hand_tip[0] * final_scale,
-                parked_tip[1] - hand_tip[1] * final_scale,
-            )
-            target = (width - rendered_hand.width - HAND_PARK_MARGIN, height - rendered_hand.height - HAND_PARK_MARGIN)
+        if hand_image is not None:
+            hand_scale = camera_scale
+            rendered_hand = _scale_image(hand_image, hand_scale)
+            hand_tip_world = (hand_world[0], hand_world[1] + current_bounce)
+            hand_screen_tip = frame_point(hand_tip_world, camera, camera_scale, zoom)
             hand_position = (
-                round(park_origin[0] + (target[0] - park_origin[0]) * park_progress),
-                round(park_origin[1] + (target[1] - park_origin[1]) * park_progress),
+                round(hand_screen_tip[0] - hand_tip[0] * hand_scale),
+                round(hand_screen_tip[1] - hand_tip[1] * hand_scale),
             )
 
-        _composite_clipped(frame, rendered_hand, hand_position)
+            if frame_time >= park_start:
+                park_progress = min(1.0, max(0.0, (frame_time - park_start) / park_duration))
+                final_camera = (0.0, 0.0)
+                parked_tip = frame_point(hand_tip_world, final_camera, final_scale, 1.0)
+                park_origin = (
+                    parked_tip[0] - hand_tip[0] * final_scale,
+                    parked_tip[1] - hand_tip[1] * final_scale,
+                )
+                target = (
+                    width - rendered_hand.width - HAND_PARK_MARGIN,
+                    height - rendered_hand.height - HAND_PARK_MARGIN,
+                )
+                hand_position = (
+                    round(park_origin[0] + (target[0] - park_origin[0]) * park_progress),
+                    round(park_origin[1] + (target[1] - park_origin[1]) * park_progress),
+                )
+
+            _composite_clipped(frame, rendered_hand, hand_position)
         yield frame.convert("RGB")
 
 
@@ -395,6 +398,7 @@ def animation_frames(
     fps: int = _FRAME_RATE,
     hand_image: Image.Image | None = None,
     hand_tip: tuple[int, int] = HAND_TIP,
+    show_hand: bool = True,
 ) -> Iterator[Image.Image]:
     """Replay the board animation as viewport-sized RGB frames."""
     if fps <= 0:
@@ -403,9 +407,11 @@ def animation_frames(
         if not layout.preview.strokes or not layout.preview.glyphs:
             raise ValueError("There is no writing to export.")
         if layout.has_stage_directions or layout.has_pauses:
-            hand = hand_image.copy() if hand_image is not None else _load_hand_image()
-            if hand.mode != "RGBA":
-                hand = hand.convert("RGBA")
+            hand = None
+            if show_hand:
+                hand = hand_image.copy() if hand_image is not None else _load_hand_image()
+                if hand.mode != "RGBA":
+                    hand = hand.convert("RGBA")
             yield from _staged_animation_frames(layout, size, fps=fps, hand_image=hand, hand_tip=hand_tip)
             return
         layout = layout.preview
@@ -414,9 +420,11 @@ def animation_frames(
 
     width = max(2, size[0] + size[0] % 2)
     height = max(2, size[1] + size[1] % 2)
-    hand = hand_image.copy() if hand_image is not None else _load_hand_image()
-    if hand.mode != "RGBA":
-        hand = hand.convert("RGBA")
+    hand = None
+    if show_hand:
+        hand = hand_image.copy() if hand_image is not None else _load_hand_image()
+        if hand.mode != "RGBA":
+            hand = hand.convert("RGBA")
 
     steps = ANIMATION_STEPS_PER_SEGMENT
     delay_seconds = ANIMATION_DELAY_MS / 1000
@@ -470,22 +478,30 @@ def animation_frames(
             crop = glyph.image.crop((0, 0, crop_width, glyph.image.height))
             _composite_clipped(frame, crop, (round(glyph.x), round(glyph.y - camera_y)))
 
-        hand_position = (
-            round(hand_x - hand_tip[0]),
-            round(hand_y + bounce_offset - camera_y - hand_tip[1]),
-        )
-        if completed and parking_origin is not None:
-            park_progress = min(1.0, max(0.0, (frame_time - completion_time) / park_duration))
-            target = (width - hand.width - HAND_PARK_MARGIN, height - hand.height - HAND_PARK_MARGIN)
+        if hand is not None:
             hand_position = (
-                round(parking_origin[0] + (target[0] - parking_origin[0]) * park_progress),
-                round(parking_origin[1] + (target[1] - parking_origin[1]) * park_progress),
+                round(hand_x - hand_tip[0]),
+                round(hand_y + bounce_offset - camera_y - hand_tip[1]),
             )
-        _composite_clipped(frame, hand, hand_position)
+            if completed and parking_origin is not None:
+                park_progress = min(1.0, max(0.0, (frame_time - completion_time) / park_duration))
+                target = (width - hand.width - HAND_PARK_MARGIN, height - hand.height - HAND_PARK_MARGIN)
+                hand_position = (
+                    round(parking_origin[0] + (target[0] - parking_origin[0]) * park_progress),
+                    round(parking_origin[1] + (target[1] - parking_origin[1]) * park_progress),
+                )
+            _composite_clipped(frame, hand, hand_position)
         yield frame.convert("RGB")
 
 
-def _encode_frames(output_path: Path, layout: TextLayout | DocumentLayout, size: tuple[int, int], fps: int) -> None:
+def _encode_frames(
+    output_path: Path,
+    layout: TextLayout | DocumentLayout,
+    size: tuple[int, int],
+    fps: int,
+    *,
+    show_hand: bool = True,
+) -> None:
     width = max(2, size[0] + size[0] % 2)
     height = max(2, size[1] + size[1] % 2)
     command = [
@@ -517,7 +533,7 @@ def _encode_frames(output_path: Path, layout: TextLayout | DocumentLayout, size:
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:
         assert process.stdin is not None
-        for frame in animation_frames(layout, size, fps=fps):
+        for frame in animation_frames(layout, size, fps=fps, show_hand=show_hand):
             process.stdin.write(frame.tobytes())
         process.stdin.close()
         error_output = process.stderr.read() if process.stderr is not None else b""
@@ -557,6 +573,7 @@ def export_animation_mp4(
     destination: str | Path,
     *,
     fps: int = _FRAME_RATE,
+    show_hand: bool = True,
 ) -> None:
     """Encode a replayed animation to H.264 MP4, replacing the destination only on success."""
     preview = layout.preview if isinstance(layout, DocumentLayout) else layout
@@ -575,7 +592,7 @@ def export_animation_mp4(
             delete=False,
         ) as temporary_file:
             temporary_path = Path(temporary_file.name)
-        _encode_frames(temporary_path, layout, size, fps)
+        _encode_frames(temporary_path, layout, size, fps, show_hand=show_hand)
         temporary_path.replace(destination_path)
     except BaseException:
         if temporary_path is not None:

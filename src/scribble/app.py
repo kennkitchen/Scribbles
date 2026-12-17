@@ -36,6 +36,8 @@ class ScribbleApp:
         self._editor_text: tk.Text | None = None
         self._editor_path: Path | None = None
         self._editor_original_text = ""
+        self._show_hand_var = tk.BooleanVar(master=self.root, value=True)
+        self._hand_present = False
         self._build_menu()
 
         board = ttk.Frame(root, padding=12)
@@ -102,6 +104,13 @@ class ScribbleApp:
         self._file_menu.add_separator()
         self._file_menu.add_command(label="Exit", command=self.root.destroy)
         menu_bar.add_cascade(label="File", menu=self._file_menu)
+        self._settings_menu = tk.Menu(menu_bar, tearoff=False)
+        self._settings_menu.add_checkbutton(
+            label="Show hand?",
+            variable=self._show_hand_var,
+            command=self._update_hand_visibility,
+        )
+        menu_bar.add_cascade(label="Settings", menu=self._settings_menu)
         self.root.configure(menu=menu_bar)
 
     def _load_hand_image(self) -> tk.PhotoImage:
@@ -128,6 +137,12 @@ class ScribbleApp:
     def _scrollbar_changed(self, first: str, last: str) -> None:
         self._scrollbar.set(first, last)
         self._position_parked_hand()
+
+    def _update_hand_visibility(self) -> None:
+        state = "normal" if self._hand_present and self._show_hand_var.get() else "hidden"
+        self.canvas.itemconfigure(self._hand_item, state=state)
+        if state == "normal":
+            self.canvas.tag_raise(self._hand_item)
 
     def new_document(self) -> None:
         self._show_document_editor("", None, "New document")
@@ -268,6 +283,7 @@ class ScribbleApp:
         self._tk_glyph_images.clear()
         self._current_layout = None
         self._current_document = None
+        self._hand_present = False
         self._hand_item = self.canvas.create_image(0, 0, anchor="nw", image=self._hand_image, state="hidden")
         self._hint_item = self.canvas.create_text(
             0,
@@ -327,8 +343,8 @@ class ScribbleApp:
 
     def _move_hand(self, x: float, y: float) -> None:
         self.canvas.coords(self._hand_item, x - HAND_TIP[0], y - HAND_TIP[1])
-        self.canvas.itemconfigure(self._hand_item, state="normal")
-        self.canvas.tag_raise(self._hand_item)
+        self._hand_present = True
+        self._update_hand_visibility()
 
     def _animation_complete(self) -> None:
         self._parking_origin = tuple(self.canvas.coords(self._hand_item))
@@ -397,13 +413,14 @@ class ScribbleApp:
             destination = destination.with_suffix(".mp4")
 
         size = (max(2, self.canvas.winfo_width()), max(2, self.canvas.winfo_height()))
+        show_hand = self._show_hand_var.get()
         self._exporting = True
         self._file_menu.entryconfigure(self._export_menu_index, state="disabled")
         self.root.title(f"{_WINDOW_TITLE} — Exporting")
 
         def export_in_background() -> None:
             try:
-                export_animation_mp4(document, size, destination)
+                export_animation_mp4(document, size, destination, show_hand=show_hand)
             except Exception as error:
                 self._export_events.put((destination, f"{type(error).__name__}: {error}"))
             else:

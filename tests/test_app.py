@@ -22,6 +22,68 @@ class ScribbleAppFileTests(unittest.TestCase):
         assert self.app._editor_text is not None
         return self.app._editor_text.get("1.0", "end-1c")
 
+    def test_show_hand_setting_defaults_checked_and_toggles_preview_visibility(self) -> None:
+        self.assertTrue(self.app._show_hand_var.get())
+        self.assertEqual(self.app._settings_menu.entrycget(0, "label"), "Show hand?")
+        self.assertEqual(self.app.canvas.itemcget(self.app._hand_item, "state"), "hidden")
+
+        self.app._settings_menu.invoke(0)
+        self.assertFalse(self.app._show_hand_var.get())
+        self.app.start_document("A")
+        self.app._move_hand(30, 40)
+        self.assertEqual(self.app.canvas.itemcget(self.app._hand_item, "state"), "hidden")
+
+        self.app._settings_menu.invoke(0)
+        self.assertEqual(self.app.canvas.itemcget(self.app._hand_item, "state"), "normal")
+        self.app._settings_menu.invoke(0)
+        self.app._move_hand(50, 60)
+        self.assertEqual(self.app.canvas.itemcget(self.app._hand_item, "state"), "hidden")
+        self.app._settings_menu.invoke(0)
+        self.assertEqual(self.app.canvas.itemcget(self.app._hand_item, "state"), "normal")
+
+        self.app._animation_complete()
+        self.app._settings_menu.invoke(0)
+        self.assertEqual(self.app.canvas.itemcget(self.app._hand_item, "state"), "hidden")
+        self.app._settings_menu.invoke(0)
+        self.assertEqual(self.app.canvas.itemcget(self.app._hand_item, "state"), "normal")
+        self.app._cancel_hand_parking()
+
+        self.app.start_document("")
+        self.assertEqual(self.app.canvas.itemcget(self.app._hand_item, "state"), "hidden")
+
+    def test_export_snapshots_show_hand_setting_before_starting_worker(self) -> None:
+        self.app.start_document("A")
+        document = self.app._current_document
+        assert document is not None
+        self.app._show_hand_var.set(False)
+        thread_args: dict[str, object] = {}
+
+        class DeferredThread:
+            def __init__(self, *, target: object, daemon: bool) -> None:
+                thread_args["target"] = target
+
+            def start(self) -> None:
+                return
+
+        destination = Path(self.temp_dir.name) / "hidden-hand.mp4"
+        with (
+            patch("scribble.app.filedialog.asksaveasfilename", return_value=str(destination)),
+            patch("scribble.app.threading.Thread", DeferredThread),
+            patch("scribble.app.export_animation_mp4") as export_animation,
+        ):
+            self.app.export_document()
+            self.app._show_hand_var.set(True)
+            target = thread_args["target"]
+            assert callable(target)
+            target()
+
+        export_animation.assert_called_once_with(
+            document,
+            (max(2, self.app.canvas.winfo_width()), max(2, self.app.canvas.winfo_height())),
+            destination,
+            show_hand=False,
+        )
+
     def test_save_as_writes_utf8_content_with_scrib_extension(self) -> None:
         destination = Path(self.temp_dir.name) / "notes.txt"
         self.app.new_document()

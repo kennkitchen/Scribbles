@@ -111,6 +111,40 @@ class AnimationExportTests(unittest.TestCase):
         self.assertFalse(document.has_stage_directions)
         self.assertEqual([frame.tobytes() for frame in document_frames], [frame.tobytes() for frame in layout_frames])
 
+    def test_hidden_hand_frames_match_transparent_hand_for_regular_and_staged_documents(self) -> None:
+        hand = Image.new("RGBA", (8, 8), (255, 0, 0, 255))
+        transparent_hand = Image.new("RGBA", hand.size, (0, 0, 0, 0))
+        layouts = (
+            layout_text("A", max_width=200, left=20, top=20),
+            layout_document("A\n[right] B", max_width=180, left=20, top=20),
+        )
+
+        with patch("scribble.export._load_hand_image", side_effect=AssertionError("hand should not be loaded")):
+            for layout in layouts:
+                hidden_frames = list(animation_frames(layout, (160, 120), hand_image=hand, show_hand=False))
+                transparent_frames = list(animation_frames(layout, (160, 120), hand_image=transparent_hand))
+
+                self.assertEqual(
+                    [frame.tobytes() for frame in hidden_frames],
+                    [frame.tobytes() for frame in transparent_frames],
+                )
+
+    def test_hand_is_shown_by_default_in_export_frames(self) -> None:
+        layout = layout_text("A", max_width=200, left=20, top=20)
+        hand = Image.new("RGBA", (8, 8), (255, 0, 0, 255))
+
+        with patch("scribble.export._load_hand_image", return_value=hand) as load_hand:
+            first_frame = next(animation_frames(layout, (160, 120)))
+
+        load_hand.assert_called_once()
+        self.assertTrue(
+            any(
+                first_frame.getpixel((x, y)) == (255, 0, 0)
+                for y in range(first_frame.height)
+                for x in range(first_frame.width)
+            )
+        )
+
     def test_preview_and_export_reveal_styled_glyph_images(self) -> None:
         regular = layout_text("A", max_width=200, left=20, top=20)
         bold = layout_text("**A**", max_width=200, left=20, top=20)
@@ -229,6 +263,25 @@ class AnimationExportTests(unittest.TestCase):
                 reader.close()
             self.assertEqual(metadata["size"], (160, 120))
             self.assertEqual(len(frame), 160 * 120 * 3)
+
+    def test_hidden_hand_export_encodes_without_loading_or_rendering_hand(self) -> None:
+        layout = layout_text("A", max_width=200, left=20, top=20)
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "no-hand.mp4"
+            with patch("scribble.export._load_hand_image", side_effect=AssertionError("hand should not be loaded")):
+                export_animation_mp4(layout, (160, 120), destination, show_hand=False)
+
+            reader = imageio_ffmpeg.read_frames(str(destination))
+            try:
+                metadata = next(reader)
+                frame = next(reader)
+            finally:
+                reader.close()
+
+        self.assertEqual(metadata["size"], (160, 120))
+        self.assertEqual(len(frame), 160 * 120 * 3)
+        pixels = [tuple(frame[index : index + 3]) for index in range(0, len(frame), 3)]
+        self.assertFalse(any(red > 200 and green < 80 and blue < 80 for red, green, blue in pixels))
 
     def test_failed_encoding_does_not_replace_an_existing_destination(self) -> None:
         layout = layout_text("A", max_width=200)

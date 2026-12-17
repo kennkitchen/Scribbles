@@ -1,5 +1,5 @@
 # Scribbles
-![Static Badge](https://img.shields.io/badge/version-0.2.0-blue)
+![Static Badge](https://img.shields.io/badge/version-0.3.0-blue)
 
 Scribbles is a small desktop whiteboard app that animates typed text as if a hand were writing it with a marker.
 
@@ -23,6 +23,8 @@ You can also run `python -m scribble` with the project environment active.
 ## Use
 
 Choose **File > New** (or press **Ctrl+N**), type your text, and select **Write on board**. The hand follows each character as it is revealed in the bundled Architects Daughter font; long text wraps and the board can be scrolled. When writing finishes, the marker moves to the visible board's bottom-right corner and stays there while you scroll or resize the window.
+
+Use **Settings > Show hand?** to hide or show the hand in both the board preview and exported MP4. The option is checked by default.
 
 Use Markdown-style `*italic*` or `_italic_` and `**bold**` or `__bold__` in the editor; combined formatting such as `***bold italic***` is supported. Unmatched markers are written literally, and prefix a marker with a backslash (for example, `\*` or `\_`) to write it literally. The original notation is preserved when documents are saved.
 
