@@ -1,3 +1,4 @@
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,6 +7,7 @@ from unittest.mock import patch
 import imageio_ffmpeg
 from PIL import Image
 
+from scribble.animation import ANIMATION_DELAY_MS, ANIMATION_STEPS_PER_SEGMENT
 from scribble.export import _plan_stage_placements, animation_frames, export_animation_mp4
 from scribble.layout import layout_document, layout_text
 
@@ -39,6 +41,101 @@ class AnimationExportTests(unittest.TestCase):
         self.assertGreater(final_bounds[2] - final_bounds[0], 100)
         self.assertGreater(final_bounds[0], 0)
         self.assertLess(final_bounds[2], frames[-1].width)
+
+    def test_zoom_out_at_end_can_be_disabled_after_the_last_stage(self) -> None:
+        document = layout_document("A\n[right] B", max_width=180, left=20, top=20)
+        transparent_hand = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
+
+        zoomed_frames = list(animation_frames(document, (240, 180), hand_image=transparent_hand))
+        final_stage_frames = list(
+            animation_frames(document, (240, 180), hand_image=transparent_hand, zoom_out_at_end=False)
+        )
+
+        def ink_bounds(frame: Image.Image) -> tuple[int, int, int, int] | None:
+            ink = [
+                (x, y)
+                for y in range(frame.height)
+                for x in range(frame.width)
+                if all(channel < 100 for channel in frame.getpixel((x, y)))
+            ]
+            if not ink:
+                return None
+            return (
+                min(x for x, _ in ink),
+                min(y for _, y in ink),
+                max(x for x, _ in ink) + 1,
+                max(y for _, y in ink) + 1,
+            )
+
+        zoomed_bounds = ink_bounds(zoomed_frames[-1])
+        final_stage_bounds = ink_bounds(final_stage_frames[-1])
+        self.assertIsNotNone(zoomed_bounds)
+        self.assertIsNotNone(final_stage_bounds)
+        assert zoomed_bounds is not None and final_stage_bounds is not None
+        self.assertGreater(zoomed_bounds[2] - zoomed_bounds[0], 100)
+        self.assertLess(final_stage_bounds[2] - final_stage_bounds[0], 100)
+        self.assertLess(len(final_stage_frames), len(zoomed_frames))
+
+    def test_zoom_disabled_regular_replay_clamps_non_aligned_final_frame(self) -> None:
+        layout = layout_text("A", max_width=200, left=20, top=20)
+        fps = 7
+        writing_ticks = len(layout.strokes) * ANIMATION_STEPS_PER_SEGMENT
+        writing_end = writing_ticks * ANIMATION_DELAY_MS / 1000
+        final_frame_index = math.ceil(writing_end * fps)
+        self.assertNotEqual(writing_end * fps, final_frame_index)
+
+        default_frames = list(animation_frames(layout, (160, 120), fps=fps, show_hand=False))
+        final_frames = list(
+            animation_frames(layout, (160, 120), fps=fps, show_hand=False, zoom_out_at_end=False)
+        )
+        hand = Image.new("RGBA", (8, 8), (255, 0, 0, 255))
+        hand_frames = list(
+            animation_frames(layout, (160, 120), fps=fps, hand_image=hand, zoom_out_at_end=False)
+        )
+
+        self.assertEqual(len(final_frames), final_frame_index + 1)
+        self.assertEqual(final_frames[-1].tobytes(), default_frames[final_frame_index].tobytes())
+        self.assertEqual(len(hand_frames), len(final_frames))
+
+    def test_zoom_disabled_staged_replay_includes_final_pause(self) -> None:
+        document = layout_document("A[pause 2]B", max_width=180, left=20, top=20)
+        fps = 7
+        writing_ticks = sum(len(block.layout.strokes) for block in document.blocks) * ANIMATION_STEPS_PER_SEGMENT
+        pause_seconds = sum(pause.seconds for block in document.blocks for pause in block.pauses)
+        writing_end = writing_ticks * ANIMATION_DELAY_MS / 1000 + pause_seconds
+        final_frame_index = math.ceil(writing_end * fps)
+
+        default_frames = list(animation_frames(document, (160, 120), fps=fps, show_hand=False))
+        final_frames = list(
+            animation_frames(document, (160, 120), fps=fps, show_hand=False, zoom_out_at_end=False)
+        )
+
+        self.assertEqual(len(final_frames), final_frame_index + 1)
+        self.assertEqual(final_frames[-1].tobytes(), default_frames[final_frame_index].tobytes())
+
+    def test_zoom_disabled_setting_shortens_encoded_staged_video(self) -> None:
+        document = layout_document("A\n[right] B", max_width=120, left=12, top=12)
+        with tempfile.TemporaryDirectory() as directory:
+            zoomed_path = Path(directory) / "zoomed.mp4"
+            final_stage_path = Path(directory) / "final-stage.mp4"
+            export_animation_mp4(document, (160, 120), zoomed_path, show_hand=False)
+            export_animation_mp4(
+                document,
+                (160, 120),
+                final_stage_path,
+                show_hand=False,
+                zoom_out_at_end=False,
+            )
+
+            def frame_count(path: Path) -> int:
+                reader = imageio_ffmpeg.read_frames(str(path))
+                try:
+                    next(reader)
+                    return sum(1 for _ in reader)
+                finally:
+                    reader.close()
+
+            self.assertLess(frame_count(final_stage_path), frame_count(zoomed_path))
 
     def test_all_directions_find_blank_destinations_and_long_blocks_follow_vertically(self) -> None:
         document = layout_document(

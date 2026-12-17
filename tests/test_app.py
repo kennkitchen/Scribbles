@@ -25,6 +25,12 @@ class ScribbleAppFileTests(unittest.TestCase):
     def test_show_hand_setting_defaults_checked_and_toggles_preview_visibility(self) -> None:
         self.assertTrue(self.app._show_hand_var.get())
         self.assertEqual(self.app._settings_menu.entrycget(0, "label"), "Show hand?")
+        self.assertTrue(self.app._zoom_out_at_end_var.get())
+        self.assertEqual(self.app._settings_menu.entrycget(1, "label"), "Zoom out at end?")
+        self.app._settings_menu.invoke(1)
+        self.assertFalse(self.app._zoom_out_at_end_var.get())
+        self.app._settings_menu.invoke(1)
+        self.assertTrue(self.app._zoom_out_at_end_var.get())
         self.assertEqual(self.app.canvas.itemcget(self.app._hand_item, "state"), "hidden")
 
         self.app._settings_menu.invoke(0)
@@ -51,11 +57,12 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.app.start_document("")
         self.assertEqual(self.app.canvas.itemcget(self.app._hand_item, "state"), "hidden")
 
-    def test_export_snapshots_show_hand_setting_before_starting_worker(self) -> None:
+    def test_export_snapshots_settings_before_starting_worker(self) -> None:
         self.app.start_document("A")
         document = self.app._current_document
         assert document is not None
         self.app._show_hand_var.set(False)
+        self.app._zoom_out_at_end_var.set(False)
         thread_args: dict[str, object] = {}
 
         class DeferredThread:
@@ -73,6 +80,7 @@ class ScribbleAppFileTests(unittest.TestCase):
         ):
             self.app.export_document()
             self.app._show_hand_var.set(True)
+            self.app._zoom_out_at_end_var.set(True)
             target = thread_args["target"]
             assert callable(target)
             target()
@@ -82,6 +90,7 @@ class ScribbleAppFileTests(unittest.TestCase):
             (max(2, self.app.canvas.winfo_width()), max(2, self.app.canvas.winfo_height())),
             destination,
             show_hand=False,
+            zoom_out_at_end=False,
         )
 
     def test_save_as_writes_utf8_content_with_scrib_extension(self) -> None:

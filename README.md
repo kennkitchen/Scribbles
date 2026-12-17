@@ -1,5 +1,5 @@
 # Scribbles
-![Static Badge](https://img.shields.io/badge/version-0.3.0-blue)
+![Static Badge](https://img.shields.io/badge/version-0.4.0-blue)
 
 Scribbles is a small desktop whiteboard app that animates typed text as if a hand were writing it with a marker.
 
@@ -26,11 +26,13 @@ Choose **File > New** (or press **Ctrl+N**), type your text, and select **Write 
 
 Use **Settings > Show hand?** to hide or show the hand in both the board preview and exported MP4. The option is checked by default.
 
+Use **Settings > Zoom out at end?** to control whether exported MP4s zoom out to show all messages after writing. The option is checked by default; when unchecked, the video ends on the last written view.
+
 Use Markdown-style `*italic*` or `_italic_` and `**bold**` or `__bold__` in the editor; combined formatting such as `***bold italic***` is supported. Unmatched markers are written literally, and prefix a marker with a backslash (for example, `\*` or `\_`) to write it literally. The original notation is preserved when documents are saved.
 
 Use **File > Save** to save the input as a UTF-8 `.scrib` file; the first save asks for a filename and location. **File > Save As...** always asks for a new filename, and **File > Load...** opens an existing `.scrib` file in the text editor. Select **Write on board** to animate loaded text; canceling the editor leaves the current board unchanged.
 
-Choose **File > Export as MP4...** to save a replay of the writing, including the marker movement, as an H.264 MPEG-4 video. Export replays the complete document from the beginning, follows long text vertically, and zooms out at the end to show all stages. Starting another document cancels the current on-screen animation. Blank documents leave the board clear and cannot be exported.
+Choose **File > Export as MP4...** to save a replay of the writing, including the marker movement, as an H.264 MPEG-4 video. Export replays the complete document from the beginning and follows long text vertically. Starting another document cancels the current on-screen animation. Blank documents leave the board clear and cannot be exported.
 
 For video panning, put `[up]`, `[down]`, `[left]`, or `[right]` at the start of a line before a text block; the cue may also be followed by text on the same line. For example, a `[right]` cue pans the video to a blank area on the right before writing that block.
 

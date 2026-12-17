@@ -37,6 +37,7 @@ class ScribbleApp:
         self._editor_path: Path | None = None
         self._editor_original_text = ""
         self._show_hand_var = tk.BooleanVar(master=self.root, value=True)
+        self._zoom_out_at_end_var = tk.BooleanVar(master=self.root, value=True)
         self._hand_present = False
         self._build_menu()
 
@@ -109,6 +110,10 @@ class ScribbleApp:
             label="Show hand?",
             variable=self._show_hand_var,
             command=self._update_hand_visibility,
+        )
+        self._settings_menu.add_checkbutton(
+            label="Zoom out at end?",
+            variable=self._zoom_out_at_end_var,
         )
         menu_bar.add_cascade(label="Settings", menu=self._settings_menu)
         self.root.configure(menu=menu_bar)
@@ -414,13 +419,20 @@ class ScribbleApp:
 
         size = (max(2, self.canvas.winfo_width()), max(2, self.canvas.winfo_height()))
         show_hand = self._show_hand_var.get()
+        zoom_out_at_end = self._zoom_out_at_end_var.get()
         self._exporting = True
         self._file_menu.entryconfigure(self._export_menu_index, state="disabled")
         self.root.title(f"{_WINDOW_TITLE} — Exporting")
 
         def export_in_background() -> None:
             try:
-                export_animation_mp4(document, size, destination, show_hand=show_hand)
+                export_animation_mp4(
+                    document,
+                    size,
+                    destination,
+                    show_hand=show_hand,
+                    zoom_out_at_end=zoom_out_at_end,
+                )
             except Exception as error:
                 self._export_events.put((destination, f"{type(error).__name__}: {error}"))
             else:

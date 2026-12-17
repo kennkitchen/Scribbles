@@ -128,6 +128,7 @@ def _staged_animation_frames(
     fps: int,
     hand_image: Image.Image | None,
     hand_tip: tuple[int, int],
+    zoom_out_at_end: bool,
 ) -> Iterator[Image.Image]:
     width = max(2, size[0] + size[0] % 2)
     height = max(2, size[1] + size[1] % 2)
@@ -211,10 +212,10 @@ def _staged_animation_frames(
         previous_camera = placement.camera_after_writing
 
     writing_end = clock
-    zoom_duration = 0.85 if document.has_stage_directions else 0.0
-    park_duration = HAND_PARK_STEPS * HAND_PARK_DELAY_MS / 1000
+    zoom_duration = 0.85 if zoom_out_at_end and document.has_stage_directions else 0.0
+    park_duration = HAND_PARK_STEPS * HAND_PARK_DELAY_MS / 1000 if zoom_out_at_end else 0.0
     park_start = writing_end + zoom_duration
-    duration = park_start + park_duration + _END_HOLD_SECONDS
+    duration = park_start + park_duration + _END_HOLD_SECONDS if zoom_out_at_end else writing_end
     frame_count = math.ceil(duration * fps) + 1
 
     all_bounds: list[tuple[float, float, float, float]] = []
@@ -261,6 +262,8 @@ def _staged_animation_frames(
 
     for frame_index in range(frame_count):
         frame_time = frame_index / fps
+        if not zoom_out_at_end:
+            frame_time = min(frame_time, writing_end)
         camera = placements[0].camera
         active_block = 0
         active_ticks = 0
@@ -370,7 +373,7 @@ def _staged_animation_frames(
                 round(hand_screen_tip[1] - hand_tip[1] * hand_scale),
             )
 
-            if frame_time >= park_start:
+            if zoom_out_at_end and frame_time >= park_start:
                 park_progress = min(1.0, max(0.0, (frame_time - park_start) / park_duration))
                 final_camera = (0.0, 0.0)
                 parked_tip = frame_point(hand_tip_world, final_camera, final_scale, 1.0)
@@ -399,6 +402,7 @@ def animation_frames(
     hand_image: Image.Image | None = None,
     hand_tip: tuple[int, int] = HAND_TIP,
     show_hand: bool = True,
+    zoom_out_at_end: bool = True,
 ) -> Iterator[Image.Image]:
     """Replay the board animation as viewport-sized RGB frames."""
     if fps <= 0:
@@ -412,7 +416,14 @@ def animation_frames(
                 hand = hand_image.copy() if hand_image is not None else _load_hand_image()
                 if hand.mode != "RGBA":
                     hand = hand.convert("RGBA")
-            yield from _staged_animation_frames(layout, size, fps=fps, hand_image=hand, hand_tip=hand_tip)
+            yield from _staged_animation_frames(
+                layout,
+                size,
+                fps=fps,
+                hand_image=hand,
+                hand_tip=hand_tip,
+                zoom_out_at_end=zoom_out_at_end,
+            )
             return
         layout = layout.preview
     if not layout.strokes or not layout.glyphs:
@@ -432,7 +443,8 @@ def animation_frames(
     completion_tick = writing_ticks + 1
     completion_time = completion_tick * delay_seconds
     park_duration = HAND_PARK_STEPS * HAND_PARK_DELAY_MS / 1000
-    duration = completion_time + park_duration + _END_HOLD_SECONDS
+    writing_end = writing_ticks * delay_seconds
+    duration = completion_time + park_duration + _END_HOLD_SECONDS if zoom_out_at_end else writing_end
     frame_count = math.ceil(duration * fps) + 1
 
     revealed = [0.0] * len(layout.glyphs)
@@ -445,6 +457,8 @@ def animation_frames(
 
     for frame_index in range(frame_count):
         frame_time = frame_index / fps
+        if not zoom_out_at_end:
+            frame_time = min(frame_time, writing_end)
         tick = min(completion_tick, math.floor(frame_time / delay_seconds + 1e-9))
         while current_tick < tick:
             current_tick += 1
@@ -501,6 +515,7 @@ def _encode_frames(
     fps: int,
     *,
     show_hand: bool = True,
+    zoom_out_at_end: bool = True,
 ) -> None:
     width = max(2, size[0] + size[0] % 2)
     height = max(2, size[1] + size[1] % 2)
@@ -533,7 +548,13 @@ def _encode_frames(
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:
         assert process.stdin is not None
-        for frame in animation_frames(layout, size, fps=fps, show_hand=show_hand):
+        for frame in animation_frames(
+            layout,
+            size,
+            fps=fps,
+            show_hand=show_hand,
+            zoom_out_at_end=zoom_out_at_end,
+        ):
             process.stdin.write(frame.tobytes())
         process.stdin.close()
         error_output = process.stderr.read() if process.stderr is not None else b""
@@ -574,6 +595,7 @@ def export_animation_mp4(
     *,
     fps: int = _FRAME_RATE,
     show_hand: bool = True,
+    zoom_out_at_end: bool = True,
 ) -> None:
     """Encode a replayed animation to H.264 MP4, replacing the destination only on success."""
     preview = layout.preview if isinstance(layout, DocumentLayout) else layout
@@ -592,7 +614,14 @@ def export_animation_mp4(
             delete=False,
         ) as temporary_file:
             temporary_path = Path(temporary_file.name)
-        _encode_frames(temporary_path, layout, size, fps, show_hand=show_hand)
+        _encode_frames(
+            temporary_path,
+            layout,
+            size,
+            fps,
+            show_hand=show_hand,
+            zoom_out_at_end=zoom_out_at_end,
+        )
         temporary_path.replace(destination_path)
     except BaseException:
         if temporary_path is not None:
