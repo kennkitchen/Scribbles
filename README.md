@@ -24,6 +24,8 @@ You can also run `python -m scribble` with the project environment active.
 
 Choose **File > New** (or press **Ctrl+N**), type your text, and select **Write on board**. The hand follows each character as it is revealed in the bundled Architects Daughter font; long text wraps and the board can be scrolled. When writing finishes, the marker moves to the visible board's bottom-right corner and stays there while you scroll or resize the window.
 
+Use Markdown-style `*italic*` or `_italic_` and `**bold**` or `__bold__` in the editor; combined formatting such as `***bold italic***` is supported. Unmatched markers are written literally, and prefix a marker with a backslash (for example, `\*` or `\_`) to write it literally. The original notation is preserved when documents are saved.
+
 Use **File > Save** to save the input as a UTF-8 `.scrib` file; the first save asks for a filename and location. **File > Save As...** always asks for a new filename, and **File > Load...** opens an existing `.scrib` file in the text editor. Select **Write on board** to animate loaded text; canceling the editor leaves the current board unchanged.
 
 Choose **File > Export as MP4...** to save a replay of the writing, including the marker movement, as an H.264 MPEG-4 video. Export replays the complete document from the beginning, follows long text vertically, and zooms out at the end to show all stages. Starting another document cancels the current on-screen animation. Blank documents leave the board clear and cannot be exported.

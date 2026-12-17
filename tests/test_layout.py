@@ -12,6 +12,44 @@ class TextLayoutTests(unittest.TestCase):
         self.assertTrue(all(glyph.image.getchannel("A").getbbox() for glyph in layout.glyphs))
         self.assertNotEqual(layout.glyphs[0].image.tobytes(), layout.glyphs[1].image.tobytes())
 
+    def test_markdown_renders_italic_bold_and_combined_emphasis(self) -> None:
+        layout = layout_text("*italic* **bold** ***both***", max_width=500, left=0, top=0)
+
+        self.assertEqual("".join(glyph.character for glyph in layout.glyphs), "italicboldboth")
+        self.assertTrue(all(glyph.italic and not glyph.bold for glyph in layout.glyphs[:6]))
+        self.assertTrue(all(glyph.bold and not glyph.italic for glyph in layout.glyphs[6:10]))
+        self.assertTrue(all(glyph.bold and glyph.italic for glyph in layout.glyphs[10:]))
+        self.assertNotEqual(layout.glyphs[0].image.tobytes(), layout_text("i", 500, left=0, top=0).glyphs[0].image.tobytes())
+
+    def test_markdown_nests_and_combines_styles_with_underscores(self) -> None:
+        layout = layout_text("__bold _and italic_ bold__", max_width=500, left=0, top=0)
+        characters = layout.glyphs
+
+        self.assertEqual("".join(glyph.character for glyph in characters), "boldanditalicbold")
+        self.assertTrue(all(glyph.bold and not glyph.italic for glyph in characters[:4]))
+        self.assertTrue(all(glyph.bold and glyph.italic for glyph in characters[4:13]))
+        self.assertTrue(all(glyph.bold and not glyph.italic for glyph in characters[13:]))
+
+    def test_unmatched_and_escaped_markers_remain_visible(self) -> None:
+        layout = layout_text(r"*unclosed \*literal\* _italic_", max_width=500, left=0, top=0)
+
+        self.assertEqual("".join(glyph.character for glyph in layout.glyphs), "*unclosed*literal*italic")
+        self.assertTrue(all(not glyph.bold and not glyph.italic for glyph in layout.glyphs[:18]))
+        self.assertTrue(all(glyph.italic for glyph in layout.glyphs[18:]))
+
+    def test_unmatched_inner_marker_does_not_cancel_outer_emphasis(self) -> None:
+        layout = layout_text("**bold *unclosed**", max_width=500, left=0, top=0)
+
+        self.assertEqual("".join(glyph.character for glyph in layout.glyphs), "bold*unclosed")
+        self.assertTrue(all(glyph.bold and not glyph.italic for glyph in layout.glyphs))
+
+    def test_emphasis_width_is_included_in_wrapping(self) -> None:
+        regular = layout_text("MMMM", max_width=100, left=0, top=0)
+        bold = layout_text("**MMMM**", max_width=100, left=0, top=0)
+
+        self.assertGreater(bold.width, regular.width)
+        self.assertGreaterEqual(bold.line_count, regular.line_count)
+
     def test_words_wrap_as_units_and_long_words_wrap_by_character(self) -> None:
         words = layout_text("A A", max_width=55, left=0, top=0)
         long_word = layout_text("MMMM", max_width=55, left=0, top=0)
@@ -84,6 +122,23 @@ class TextLayoutTests(unittest.TestCase):
             [(1, 1), (2, 2), (3, 3)],
         )
         self.assertTrue(document.has_pauses)
+
+    def test_pause_positions_follow_visible_glyphs_inside_markdown(self) -> None:
+        document = layout_document("*A[pause 2] B* [pause]C", max_width=500)
+
+        self.assertEqual(document.blocks[0].text, "*A B* C")
+        self.assertEqual("".join(glyph.character for glyph in document.preview.glyphs), "ABC")
+        self.assertEqual(
+            [(pause.glyph_index, pause.seconds) for pause in document.blocks[0].pauses],
+            [(1, 2), (2, 1)],
+        )
+        self.assertTrue(all(glyph.italic for glyph in document.blocks[0].layout.glyphs[:2]))
+
+    def test_pause_positions_count_escaped_markers_as_visible_glyphs(self) -> None:
+        document = layout_document(r"\*[pause]A", max_width=500)
+
+        self.assertEqual("".join(glyph.character for glyph in document.preview.glyphs), "*A")
+        self.assertEqual(document.blocks[0].pauses[0].glyph_index, 1)
 
     def test_pause_cues_keep_their_order_around_direction_cues(self) -> None:
         document = layout_document("A\n[pause 2]\n[right] [pause]B", max_width=300)

@@ -26,7 +26,7 @@ class ScribbleAppFileTests(unittest.TestCase):
         destination = Path(self.temp_dir.name) / "notes.txt"
         self.app.new_document()
         assert self.app._editor_text is not None
-        content = "Hello, café!\n[right]\nMore text\n"
+        content = "Hello, **café**!\n[right]\n*More text*\n"
         self.app._editor_text.insert("1.0", content)
 
         with patch("scribble.app.filedialog.asksaveasfilename", return_value=str(destination)):
@@ -54,7 +54,7 @@ class ScribbleAppFileTests(unittest.TestCase):
 
     def test_load_populates_editor_and_preserves_original_line_endings_when_saved_unchanged(self) -> None:
         source = Path(self.temp_dir.name) / "loaded.scrib"
-        original = "[right] café\r\n[pause 2]\r\n"
+        original = "[right] **café**\r\n[pause 2]\r\n"
         source.write_bytes(original.encode("utf-8"))
 
         with patch("scribble.app.filedialog.askopenfilename", return_value=str(source)):
@@ -67,7 +67,7 @@ class ScribbleAppFileTests(unittest.TestCase):
 
     def test_submit_loaded_text_starts_writing_and_keeps_its_path(self) -> None:
         source = Path(self.temp_dir.name) / "loaded.scrib"
-        source.write_text("Hello from a file", encoding="utf-8")
+        source.write_text("**Hello from a file**", encoding="utf-8")
         with patch("scribble.app.filedialog.askopenfilename", return_value=str(source)):
             self.app.load_document()
 
@@ -75,7 +75,7 @@ class ScribbleAppFileTests(unittest.TestCase):
         assert self.app._editor_text is not None
         self.app._submit_document(self.app._editor_dialog, self.app._editor_text)
 
-        self.assertEqual(self.app._source_text, "Hello from a file")
+        self.assertEqual(self.app._source_text, "**Hello from a file**")
         self.assertEqual(self.app._document_path, source)
         self.assertIsNone(self.app._editor_text)
         self.assertIsNotNone(self.app._current_document)

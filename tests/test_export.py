@@ -111,6 +111,19 @@ class AnimationExportTests(unittest.TestCase):
         self.assertFalse(document.has_stage_directions)
         self.assertEqual([frame.tobytes() for frame in document_frames], [frame.tobytes() for frame in layout_frames])
 
+    def test_preview_and_export_reveal_styled_glyph_images(self) -> None:
+        regular = layout_text("A", max_width=200, left=20, top=20)
+        bold = layout_text("**A**", max_width=200, left=20, top=20)
+        italic = layout_text("_A_", max_width=200, left=20, top=20)
+        transparent_hand = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
+
+        regular_frame = list(animation_frames(regular, (160, 120), hand_image=transparent_hand))[-1]
+        bold_frame = list(animation_frames(bold, (160, 120), hand_image=transparent_hand))[-1]
+        italic_frame = list(animation_frames(italic, (160, 120), hand_image=transparent_hand))[-1]
+
+        self.assertNotEqual(regular_frame.tobytes(), bold_frame.tobytes())
+        self.assertNotEqual(regular_frame.tobytes(), italic_frame.tobytes())
+
     def test_direction_cue_without_text_does_not_export(self) -> None:
         document = layout_document("[right]", max_width=200)
 
@@ -126,7 +139,7 @@ class AnimationExportTests(unittest.TestCase):
             list(animation_frames(document, (160, 120)))
 
     def test_pause_holds_the_same_frame_then_resumes_writing(self) -> None:
-        document = layout_document("A[pause 2]B", max_width=200, left=20, top=20)
+        document = layout_document("*A[pause 2]B*", max_width=200, left=20, top=20)
         hand = Image.new("RGBA", (8, 8), (255, 0, 0, 255))
         frames = list(animation_frames(document, (160, 120), fps=10, hand_image=hand))
 

@@ -146,6 +146,7 @@ class ScribbleApp:
             ttk.Label(
                 dialog,
                 text=(
+                    "Markdown: *italic*, **bold**, or ***both***; escape literal markers with \\* or \\_. "
                     "Optional video cues: start a line with [up], [down], [left], or [right] to pan; "
                     "use [pause] or [pause 2] to pause for seconds."
                 ),
