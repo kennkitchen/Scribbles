@@ -1,13 +1,20 @@
 # Scribbles
-![Static Badge](https://img.shields.io/badge/version-0.1.0-blue)
+![Static Badge](https://img.shields.io/badge/version-0.2.0-blue)
 
-Scribbles is a small desktop whiteboard app that animates typed text in the bundled Architects Daughter font as if a hand were writing it with a marker.
+Scribbles is a small desktop whiteboard app that animates typed text as if a hand were writing it with a marker.
 
-## Run
+I made it for personal use, but if you stumble across it, that's cool too. I used to pay for a subscription but I got tired of paying $20 per month for something I don't use that often. (I don't mind paying for software but I'm pretty tired of everything being a subscription!)
 
-Install the project with [uv](https://docs.astral.sh/uv/) and launch it from the project directory:
+## Requirements
+* Python 3.10+
+* [uv](https://docs.astral.sh/uv/)
 
-```powershell
+## Installing
+Clone the repo and run `uv sync` from the project directory.
+
+Then just run it:
+
+```shell
 uv run scribble
 ```
 
