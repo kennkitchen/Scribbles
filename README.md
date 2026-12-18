@@ -1,5 +1,5 @@
 # Scribbles
-![Static Badge](https://img.shields.io/badge/version-0.4.0-blue)
+![Static Badge](https://img.shields.io/badge/version-0.5.0-blue)
 
 Scribbles is a small desktop whiteboard app that animates typed text as if a hand were writing it with a marker.
 
