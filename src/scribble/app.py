@@ -8,7 +8,7 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import ImageTk
 
 from .animation import StrokeAnimator
-from .export import export_animation_mp4
+from .export import VIDEO_ASPECT_RATIOS, export_animation_mp4
 from .layout import DocumentLayout, Point, TextLayout, layout_document
 from .style import (
     HAND_IMAGE,
@@ -39,6 +39,7 @@ class ScribbleApp:
         self._show_hand_var = tk.BooleanVar(master=self.root, value=True)
         self._zoom_out_at_end_var = tk.BooleanVar(master=self.root, value=True)
         self._extra_seconds_at_end_var = tk.IntVar(master=self.root, value=0)
+        self._aspect_ratio_var = tk.StringVar(master=self.root, value="16:9")
         self._hand_present = False
         self._build_menu()
 
@@ -124,6 +125,14 @@ class ScribbleApp:
                 value=seconds,
             )
         self._settings_menu.add_cascade(label="Extra seconds at end:", menu=self._extra_seconds_menu)
+        self._aspect_ratio_menu = tk.Menu(self._settings_menu, tearoff=False)
+        for aspect_ratio in VIDEO_ASPECT_RATIOS:
+            self._aspect_ratio_menu.add_radiobutton(
+                label=aspect_ratio,
+                variable=self._aspect_ratio_var,
+                value=aspect_ratio,
+            )
+        self._settings_menu.add_cascade(label="Video aspect ratio:", menu=self._aspect_ratio_menu)
         menu_bar.add_cascade(label="Settings", menu=self._settings_menu)
         self.root.configure(menu=menu_bar)
 
@@ -430,6 +439,7 @@ class ScribbleApp:
         show_hand = self._show_hand_var.get()
         zoom_out_at_end = self._zoom_out_at_end_var.get()
         extra_seconds_at_end = self._extra_seconds_at_end_var.get()
+        aspect_ratio = self._aspect_ratio_var.get()
         self._exporting = True
         self._file_menu.entryconfigure(self._export_menu_index, state="disabled")
         self.root.title(f"{_WINDOW_TITLE} — Exporting")
@@ -443,6 +453,7 @@ class ScribbleApp:
                     show_hand=show_hand,
                     zoom_out_at_end=zoom_out_at_end,
                     extra_seconds_at_end=extra_seconds_at_end,
+                    aspect_ratio=aspect_ratio,
                 )
             except Exception as error:
                 self._export_events.put((destination, f"{type(error).__name__}: {error}"))

@@ -8,7 +8,7 @@ import imageio_ffmpeg
 from PIL import Image
 
 from scribble.animation import ANIMATION_DELAY_MS, ANIMATION_STEPS_PER_SEGMENT
-from scribble.export import _plan_stage_placements, animation_frames, export_animation_mp4
+from scribble.export import VIDEO_ASPECT_RATIOS, _plan_stage_placements, animation_frames, export_animation_mp4
 from scribble.layout import layout_document, layout_text
 
 
@@ -468,6 +468,69 @@ class AnimationExportTests(unittest.TestCase):
         self.assertEqual(len(frame), 160 * 120 * 3)
         pixels = [tuple(frame[index : index + 3]) for index in range(0, len(frame), 3)]
         self.assertFalse(any(red > 200 and green < 80 and blue < 80 for red, green, blue in pixels))
+
+    def test_aspect_ratio_frames_are_even_sized_and_contain_the_canvas(self) -> None:
+        layout = layout_text("A", max_width=200, left=20, top=20)
+        for aspect_ratio, (ratio_width, ratio_height) in VIDEO_ASPECT_RATIOS.items():
+            for size in ((161, 121), (121, 161), (1, 1)):
+                with self.subTest(aspect_ratio=aspect_ratio, size=size):
+                    frame = next(animation_frames(layout, size, show_hand=False, aspect_ratio=aspect_ratio))
+                    self.assertEqual(frame.width % 2, 0)
+                    self.assertEqual(frame.height % 2, 0)
+                    self.assertGreaterEqual(frame.width, max(2, size[0] + size[0] % 2))
+                    self.assertGreaterEqual(frame.height, max(2, size[1] + size[1] % 2))
+                    self.assertEqual(frame.width * ratio_height, frame.height * ratio_width)
+
+    def test_aspect_ratio_is_encoded_for_regular_and_staged_documents(self) -> None:
+        layouts = (
+            layout_text("A", max_width=200, left=12, top=12),
+            layout_document("A\n[right] B", max_width=120, left=12, top=12),
+        )
+        cases = (
+            (layouts[0], "16:9", False, True),
+            (layouts[1], "16:9", True, False),
+            (layouts[0], "4:3", True, False),
+            (layouts[1], "4:3", False, True),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            for index, (layout, aspect_ratio, show_hand, zoom_out_at_end) in enumerate(cases):
+                with self.subTest(aspect_ratio=aspect_ratio, staged=isinstance(layout, type(layouts[1]))):
+                    destination = Path(directory) / f"aspect-{index}.mp4"
+                    export_animation_mp4(
+                        layout,
+                        (161, 121),
+                        destination,
+                        fps=2,
+                        show_hand=show_hand,
+                        zoom_out_at_end=zoom_out_at_end,
+                        aspect_ratio=aspect_ratio,
+                    )
+
+                    reader = imageio_ffmpeg.read_frames(str(destination))
+                    try:
+                        metadata = next(reader)
+                        next(reader)
+                    finally:
+                        reader.close()
+
+                    width, height = metadata["size"]
+                    ratio_width, ratio_height = VIDEO_ASPECT_RATIOS[aspect_ratio]
+                    self.assertEqual(width * ratio_height, height * ratio_width)
+                    self.assertGreaterEqual(width, 162)
+                    self.assertGreaterEqual(height, 122)
+
+    def test_unsupported_aspect_ratio_is_rejected_without_replacing_destination(self) -> None:
+        layout = layout_text("A", max_width=200)
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "writing.mp4"
+            destination.write_bytes(b"existing video")
+            with self.assertRaisesRegex(ValueError, "16:9, 4:3"):
+                next(animation_frames(layout, (160, 120), aspect_ratio="5:4"))
+            with self.assertRaisesRegex(ValueError, "16:9, 4:3"):
+                export_animation_mp4(layout, (160, 120), destination, aspect_ratio="5:4")
+
+            self.assertEqual(destination.read_bytes(), b"existing video")
+            self.assertEqual(list(Path(directory).iterdir()), [destination])
 
     def test_failed_encoding_does_not_replace_an_existing_destination(self) -> None:
         layout = layout_text("A", max_width=200)

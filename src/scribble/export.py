@@ -23,6 +23,24 @@ from .style import (
 
 _FRAME_RATE = 30
 _END_HOLD_SECONDS = 0.75
+VIDEO_ASPECT_RATIOS = {"16:9": (16, 9), "4:3": (4, 3)}
+
+
+def _output_size(size: tuple[int, int], aspect_ratio: str | None) -> tuple[int, int]:
+    width = max(2, size[0] + size[0] % 2)
+    height = max(2, size[1] + size[1] % 2)
+    if aspect_ratio is None:
+        return width, height
+    try:
+        ratio_width, ratio_height = VIDEO_ASPECT_RATIOS[aspect_ratio]
+    except (KeyError, TypeError):
+        choices = ", ".join(VIDEO_ASPECT_RATIOS)
+        raise ValueError(f"Aspect ratio must be one of {choices}.") from None
+
+    multiplier = max((width + ratio_width - 1) // ratio_width, (height + ratio_height - 1) // ratio_height)
+    if multiplier % 2:
+        multiplier += 1
+    return ratio_width * multiplier, ratio_height * multiplier
 
 
 def _validate_extra_seconds_at_end(extra_seconds_at_end: int) -> None:
@@ -414,11 +432,13 @@ def animation_frames(
     show_hand: bool = True,
     zoom_out_at_end: bool = True,
     extra_seconds_at_end: int = 0,
+    aspect_ratio: str | None = None,
 ) -> Iterator[Image.Image]:
     """Replay the board animation as viewport-sized RGB frames."""
     _validate_extra_seconds_at_end(extra_seconds_at_end)
     if fps <= 0:
         raise ValueError("Frame rate must be positive.")
+    size = _output_size(size, aspect_ratio)
     if isinstance(layout, DocumentLayout):
         if not layout.preview.strokes or not layout.preview.glyphs:
             raise ValueError("There is no writing to export.")
@@ -442,8 +462,7 @@ def animation_frames(
     if not layout.strokes or not layout.glyphs:
         raise ValueError("There is no writing to export.")
 
-    width = max(2, size[0] + size[0] % 2)
-    height = max(2, size[1] + size[1] % 2)
+    width, height = size
     hand = None
     if show_hand:
         hand = hand_image.copy() if hand_image is not None else _load_hand_image()
@@ -534,9 +553,9 @@ def _encode_frames(
     show_hand: bool = True,
     zoom_out_at_end: bool = True,
     extra_seconds_at_end: int = 0,
+    aspect_ratio: str | None = None,
 ) -> None:
-    width = max(2, size[0] + size[0] % 2)
-    height = max(2, size[1] + size[1] % 2)
+    width, height = _output_size(size, aspect_ratio)
     command = [
         imageio_ffmpeg.get_ffmpeg_exe(),
         "-y",
@@ -573,6 +592,7 @@ def _encode_frames(
             show_hand=show_hand,
             zoom_out_at_end=zoom_out_at_end,
             extra_seconds_at_end=extra_seconds_at_end,
+            aspect_ratio=aspect_ratio,
         ):
             process.stdin.write(frame.tobytes())
         process.stdin.close()
@@ -616,6 +636,7 @@ def export_animation_mp4(
     show_hand: bool = True,
     zoom_out_at_end: bool = True,
     extra_seconds_at_end: int = 0,
+    aspect_ratio: str | None = None,
 ) -> None:
     """Encode a replayed animation to H.264 MP4, replacing the destination only on success."""
     preview = layout.preview if isinstance(layout, DocumentLayout) else layout
@@ -624,6 +645,7 @@ def export_animation_mp4(
     if fps <= 0:
         raise ValueError("Frame rate must be positive.")
     _validate_extra_seconds_at_end(extra_seconds_at_end)
+    _output_size(size, aspect_ratio)
 
     destination_path = Path(destination)
     temporary_path: Path | None = None
@@ -643,6 +665,7 @@ def export_animation_mp4(
             show_hand=show_hand,
             zoom_out_at_end=zoom_out_at_end,
             extra_seconds_at_end=extra_seconds_at_end,
+            aspect_ratio=aspect_ratio,
         )
         temporary_path.replace(destination_path)
     except BaseException:
