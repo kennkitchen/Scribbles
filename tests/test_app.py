@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scribble.app import ScribbleApp
+from scribble.fonts import DEFAULT_FONT_NAME, FONT_NAMES
 
 
 class ScribbleAppFileTests(unittest.TestCase):
@@ -45,6 +46,13 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.assertEqual(self.app._aspect_ratio_var.get(), "4:3")
         self.app._aspect_ratio_menu.invoke(0)
         self.assertEqual(self.app._aspect_ratio_var.get(), "16:9")
+        self.assertEqual(self.app._font_var.get(), DEFAULT_FONT_NAME)
+        self.assertEqual(self.app._settings_menu.entrycget(4, "label"), "Font:")
+        self.assertEqual(self.app._font_menu.index("end"), len(FONT_NAMES) - 1)
+        for font_index, font_name in enumerate(FONT_NAMES):
+            self.app._font_menu.invoke(font_index)
+            self.assertEqual(self.app._font_var.get(), font_name)
+        self.app._font_menu.invoke(0)
         self.app._settings_menu.invoke(1)
         self.assertFalse(self.app._zoom_out_at_end_var.get())
         self.app._settings_menu.invoke(1)
@@ -76,6 +84,7 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.assertEqual(self.app.canvas.itemcget(self.app._hand_item, "state"), "hidden")
 
     def test_export_snapshots_settings_before_starting_worker(self) -> None:
+        self.app._font_var.set("Handlee")
         self.app.start_document("A")
         document = self.app._current_document
         assert document is not None
@@ -103,6 +112,7 @@ class ScribbleAppFileTests(unittest.TestCase):
             self.app._zoom_out_at_end_var.set(True)
             self.app._extra_seconds_at_end_var.set(0)
             self.app._aspect_ratio_var.set("16:9")
+            self.app._font_menu.invoke(FONT_NAMES.index("Fuzzy Bubbles"))
             target = thread_args["target"]
             assert callable(target)
             target()
@@ -117,9 +127,31 @@ class ScribbleAppFileTests(unittest.TestCase):
             aspect_ratio="4:3",
         )
 
+    def test_font_change_relayouts_active_board_without_changing_source(self) -> None:
+        source = "[right] **Hello**"
+        self.app.start_document(source)
+        original_document = self.app._current_document
+        assert original_document is not None
+
+        self.app._font_menu.invoke(FONT_NAMES.index("Handlee"))
+
+        selected_document = self.app._current_document
+        assert selected_document is not None
+        self.assertIsNot(selected_document, original_document)
+        self.assertEqual(self.app._board_source_text, source)
+        self.assertNotEqual(
+            selected_document.blocks[0].layout.glyphs[0].image.tobytes(),
+            original_document.blocks[0].layout.glyphs[0].image.tobytes(),
+        )
+
+        self.app.start_document("")
+        self.app._font_menu.invoke(FONT_NAMES.index("Fuzzy Bubbles"))
+        self.assertIsNone(self.app._current_document)
+        self.assertEqual(self.app._board_source_text, "")
+
     def test_settings_are_loaded_on_start_and_saved_by_file_exit(self) -> None:
         self.settings_path.write_text(
-            "SHOWHAND=no\nZOOMOUTATEND=no\nEXTRASECONDSATEND=7\nVIDEOASPECTRATIO=43\n",
+            "SHOWHAND=no\nZOOMOUTATEND=no\nEXTRASECONDSATEND=7\nVIDEOASPECTRATIO=43\nFONT=Handlee\n",
             encoding="utf-8",
         )
         loaded_root = tk.Tk()
@@ -130,11 +162,13 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.assertFalse(loaded_app._zoom_out_at_end_var.get())
         self.assertEqual(loaded_app._extra_seconds_at_end_var.get(), 7)
         self.assertEqual(loaded_app._aspect_ratio_var.get(), "4:3")
+        self.assertEqual(loaded_app._font_var.get(), "Handlee")
 
         loaded_app._show_hand_var.set(True)
         loaded_app._zoom_out_at_end_var.set(True)
         loaded_app._extra_seconds_at_end_var.set(3)
         loaded_app._aspect_ratio_var.set("16:9")
+        loaded_app._font_var.set("Permanent Marker")
         with patch.object(loaded_root, "destroy") as destroy:
             loaded_app._file_menu.invoke("end")
 
@@ -143,6 +177,7 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.assertIn("ZOOMOUTATEND=yes", self.settings_path.read_text(encoding="utf-8"))
         self.assertIn("EXTRASECONDSATEND=3", self.settings_path.read_text(encoding="utf-8"))
         self.assertIn("VIDEOASPECTRATIO=169", self.settings_path.read_text(encoding="utf-8"))
+        self.assertIn("FONT=Permanent Marker", self.settings_path.read_text(encoding="utf-8"))
 
         next_root = tk.Tk()
         next_root.withdraw()
@@ -152,6 +187,7 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.assertTrue(next_app._zoom_out_at_end_var.get())
         self.assertEqual(next_app._extra_seconds_at_end_var.get(), 3)
         self.assertEqual(next_app._aspect_ratio_var.get(), "16:9")
+        self.assertEqual(next_app._font_var.get(), "Permanent Marker")
 
     def test_window_close_saves_settings_before_destroying(self) -> None:
         self.app._show_hand_var.set(False)
@@ -189,6 +225,7 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.assertTrue(app._zoom_out_at_end_var.get())
         self.assertEqual(app._extra_seconds_at_end_var.get(), 0)
         self.assertEqual(app._aspect_ratio_var.get(), "16:9")
+        self.assertEqual(app._font_var.get(), DEFAULT_FONT_NAME)
 
     def test_save_as_writes_utf8_content_with_scrib_extension(self) -> None:
         destination = Path(self.temp_dir.name) / "notes.txt"

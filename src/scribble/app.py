@@ -9,6 +9,7 @@ from PIL import ImageTk
 
 from .animation import StrokeAnimator
 from .export import VIDEO_ASPECT_RATIOS, export_animation_mp4
+from .fonts import FONT_NAMES
 from .layout import DocumentLayout, Point, TextLayout, layout_document
 from .settings import AppSettings, SETTINGS_PATH, load_settings, save_settings
 from .style import (
@@ -51,6 +52,8 @@ class ScribbleApp:
         self._zoom_out_at_end_var = tk.BooleanVar(master=self.root, value=settings.zoom_out_at_end)
         self._extra_seconds_at_end_var = tk.IntVar(master=self.root, value=settings.extra_seconds_at_end)
         self._aspect_ratio_var = tk.StringVar(master=self.root, value=settings.aspect_ratio)
+        self._font_var = tk.StringVar(master=self.root, value=settings.font)
+        self._board_source_text = ""
         self._hand_present = False
         self._build_menu()
         self.root.protocol("WM_DELETE_WINDOW", self._exit_application)
@@ -145,6 +148,15 @@ class ScribbleApp:
                 value=aspect_ratio,
             )
         self._settings_menu.add_cascade(label="Video aspect ratio:", menu=self._aspect_ratio_menu)
+        self._font_menu = tk.Menu(self._settings_menu, tearoff=False)
+        for font_name in FONT_NAMES:
+            self._font_menu.add_radiobutton(
+                label=font_name,
+                variable=self._font_var,
+                value=font_name,
+                command=self._font_changed,
+            )
+        self._settings_menu.add_cascade(label="Font:", menu=self._font_menu)
         menu_bar.add_cascade(label="Settings", menu=self._settings_menu)
         self.root.configure(menu=menu_bar)
 
@@ -154,6 +166,7 @@ class ScribbleApp:
             zoom_out_at_end=self._zoom_out_at_end_var.get(),
             extra_seconds_at_end=self._extra_seconds_at_end_var.get(),
             aspect_ratio=self._aspect_ratio_var.get(),
+            font=self._font_var.get(),
         )
         try:
             save_settings(settings, self._settings_path)
@@ -196,6 +209,10 @@ class ScribbleApp:
         self.canvas.itemconfigure(self._hand_item, state=state)
         if state == "normal":
             self.canvas.tag_raise(self._hand_item)
+
+    def _font_changed(self) -> None:
+        if self._board_source_text.strip():
+            self.start_document(self._board_source_text)
 
     def new_document(self) -> None:
         self._show_document_editor("", None, "New document")
@@ -328,6 +345,7 @@ class ScribbleApp:
         self._close_document_editor()
 
     def start_document(self, text: str) -> None:
+        self._board_source_text = text
         self.animator.cancel()
         self._cancel_hand_parking()
         self.canvas.delete("all")
@@ -351,7 +369,7 @@ class ScribbleApp:
             return
 
         usable_width = max(220, self.canvas.winfo_width() - 190)
-        document = layout_document(text, usable_width)
+        document = layout_document(text, usable_width, font_name=self._font_var.get())
         if not document.preview.glyphs:
             self.canvas.configure(scrollregion=(0, 0, self.canvas.winfo_width(), self.canvas.winfo_height()))
             self._center_hint()

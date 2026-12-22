@@ -1,14 +1,14 @@
 import math
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 import re
 
 from PIL import Image, ImageDraw, ImageFont
 
+from .fonts import DEFAULT_FONT_NAME, FONT_PATHS
+
 
 Point = tuple[float, float]
-_FONT_PATH = Path(__file__).with_name("ArchitectsDaughter-Regular.ttf")
 _INK_COLOR = (38, 59, 74, 255)
 
 
@@ -86,9 +86,13 @@ class DocumentLayout:
         return any(block.pauses for block in self.blocks)
 
 
-@lru_cache(maxsize=4)
-def _font(size: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(str(_FONT_PATH), size)
+@lru_cache(maxsize=24)
+def _font(font_name: str, size: int) -> ImageFont.FreeTypeFont:
+    try:
+        font_path = FONT_PATHS[font_name]
+    except KeyError as error:
+        raise ValueError(f"Unsupported font: {font_name}") from error
+    return ImageFont.truetype(str(font_path), size)
 
 
 def _glyph_metrics(
@@ -295,14 +299,25 @@ def parse_stage_directions(text: str) -> tuple[StageText, ...]:
     return tuple(blocks)
 
 
-def layout_document(text: str, max_width: float, **layout_options: float) -> DocumentLayout:
+def layout_document(
+    text: str,
+    max_width: float,
+    *,
+    font_name: str = DEFAULT_FONT_NAME,
+    **layout_options: float,
+) -> DocumentLayout:
     """Build cue-free live preview and individual layouts for video stages."""
     blocks = tuple(
-        StageLayoutBlock(stage.direction, stage.text, layout_text(stage.text, max_width, **layout_options), stage.pauses)
+        StageLayoutBlock(
+            stage.direction,
+            stage.text,
+            layout_text(stage.text, max_width, font_name=font_name, **layout_options),
+            stage.pauses,
+        )
         for stage in parse_stage_directions(text)
     )
     preview_text = "\n\n".join(block.text for block in blocks)
-    preview = layout_text(preview_text, max_width, **layout_options)
+    preview = layout_text(preview_text, max_width, font_name=font_name, **layout_options)
     return DocumentLayout(preview, blocks)
 
 
@@ -310,6 +325,7 @@ def layout_text(
     text: str,
     max_width: float,
     *,
+    font_name: str = DEFAULT_FONT_NAME,
     left: float = 48,
     top: float = 54,
     font_size: int = 42,
@@ -321,7 +337,7 @@ def layout_text(
     if not text:
         return TextLayout((), (), left, top, 0)
 
-    font = _font(font_size)
+    font = _font(font_name, font_size)
     ascent, descent = font.getmetrics()
     line_height = ascent + descent
     line_advance = line_height + line_gap

@@ -22,7 +22,9 @@ You can also run `python -m scribble` with the project environment active.
 
 ## Use
 
-Choose **File > New** (or press **Ctrl+N**), type your text, and select **Write on board**. The hand follows each character as it is revealed in the bundled Architects Daughter font; long text wraps and the board can be scrolled. When writing finishes, the marker moves to the visible board's bottom-right corner and stays there while you scroll or resize the window.
+Choose **File > New** (or press **Ctrl+N**), type your text, and select **Write on board**. The hand follows each character as it is revealed in the selected font; long text wraps and the board can be scrolled. When writing finishes, the marker moves to the visible board's bottom-right corner and stays there while you scroll or resize the window.
+
+Use **Settings > Font:** to choose from Architects Daughter, Coming Soon, Covered By Your Grace, Fuzzy Bubbles, Handlee, or Permanent Marker. The default is Architects Daughter; the selected font is used in both the preview and exported videos.
 
 Use **Settings > Show hand?** to hide or show the hand in both the board preview and exported MP4. The option is checked by default.
 
@@ -32,7 +34,7 @@ Use **Settings > Extra seconds at end:** to hold the final exported video view f
 
 Use **Settings > Video aspect ratio:** to choose 16:9 or 4:3 for exported MP4s. The default is 16:9; the export viewport expands as needed to contain the current board without stretching or cropping it.
 
-Settings are loaded from `.settings` in the project directory when the app starts and saved when you exit. If the file is missing, the defaults are used and the file is created the next time you exit.
+Settings, including the selected font, are loaded from `.settings` in the project directory when the app starts and saved when you exit. If the file is missing, the defaults are used and the file is created the next time you exit.
 
 Use Markdown-style `*italic*` or `_italic_` and `**bold**` or `__bold__` in the editor; combined formatting such as `***bold italic***` is supported. Unmatched markers are written literally, and prefix a marker with a backslash (for example, `\*` or `\_`) to write it literally. The original notation is preserved when documents are saved.
 

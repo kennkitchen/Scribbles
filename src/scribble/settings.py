@@ -3,6 +3,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from .fonts import DEFAULT_FONT_NAME, FONT_NAMES
+
 
 SETTINGS_PATH = Path(__file__).resolve().parents[2] / ".settings"
 
@@ -13,6 +15,7 @@ class AppSettings:
     zoom_out_at_end: bool = True
     extra_seconds_at_end: int = 0
     aspect_ratio: str = "16:9"
+    font: str = DEFAULT_FONT_NAME
 
 
 _SETTING_KEYS = (
@@ -20,6 +23,7 @@ _SETTING_KEYS = (
     "ZOOMOUTATEND",
     "EXTRASECONDSATEND",
     "VIDEOASPECTRATIO",
+    "FONT",
 )
 
 
@@ -35,6 +39,7 @@ def load_settings(path: Path = SETTINGS_PATH) -> AppSettings:
         "ZOOMOUTATEND": settings.zoom_out_at_end,
         "EXTRASECONDSATEND": settings.extra_seconds_at_end,
         "VIDEOASPECTRATIO": settings.aspect_ratio,
+        "FONT": settings.font,
     }
     for line in lines:
         if "=" not in line or line.lstrip().startswith("#"):
@@ -53,12 +58,15 @@ def load_settings(path: Path = SETTINGS_PATH) -> AppSettings:
                 values[key] = "4:3"
             elif value == "169":
                 values[key] = "16:9"
+        elif key == "FONT" and value in {font_name.casefold() for font_name in FONT_NAMES}:
+            values[key] = next(font_name for font_name in FONT_NAMES if font_name.casefold() == value)
 
     return AppSettings(
         show_hand=values["SHOWHAND"],
         zoom_out_at_end=values["ZOOMOUTATEND"],
         extra_seconds_at_end=values["EXTRASECONDSATEND"],
         aspect_ratio=values["VIDEOASPECTRATIO"],
+        font=values["FONT"],
     )
 
 
@@ -69,12 +77,15 @@ def save_settings(settings: AppSettings, path: Path = SETTINGS_PATH) -> None:
         raise ValueError("Extra seconds at end must be an integer from 0 to 9.")
     if settings.aspect_ratio not in ("4:3", "16:9"):
         raise ValueError("Video aspect ratio must be 4:3 or 16:9.")
+    if settings.font not in FONT_NAMES:
+        raise ValueError("Font must be one of the supported font names.")
 
     serialized = {
         "SHOWHAND": "yes" if settings.show_hand else "no",
         "ZOOMOUTATEND": "yes" if settings.zoom_out_at_end else "no",
         "EXTRASECONDSATEND": str(settings.extra_seconds_at_end),
         "VIDEOASPECTRATIO": "43" if settings.aspect_ratio == "4:3" else "169",
+        "FONT": settings.font,
     }
     try:
         original_lines = path.read_text(encoding="utf-8").splitlines(keepends=True)

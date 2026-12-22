@@ -1,9 +1,33 @@
 import unittest
 
+from scribble.fonts import FONT_NAMES, FONT_PATHS
 from scribble.layout import layout_document, layout_text, parse_stage_directions
 
 
 class TextLayoutTests(unittest.TestCase):
+    def test_all_supported_fonts_are_packaged_and_render_distinct_glyphs(self) -> None:
+        layouts = {
+            font_name: layout_text("Scribble", max_width=500, left=0, top=0, font_name=font_name)
+            for font_name in FONT_NAMES
+        }
+
+        self.assertEqual(len(FONT_NAMES), 6)
+        self.assertTrue(all(path.is_file() for path in FONT_PATHS.values()))
+        self.assertEqual(len({layout.glyphs[0].image.tobytes() for layout in layouts.values()}), len(FONT_NAMES))
+
+    def test_selected_font_is_shared_by_preview_and_stage_layouts(self) -> None:
+        document = layout_document("A\n[right] B", max_width=500, font_name="Handlee")
+
+        self.assertEqual(
+            [glyph.image.tobytes() for glyph in document.preview.glyphs],
+            [glyph.image.tobytes() for glyph in document.blocks[0].layout.glyphs]
+            + [glyph.image.tobytes() for glyph in document.blocks[1].layout.glyphs],
+        )
+
+    def test_unsupported_font_is_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Unsupported font"):
+            layout_text("A", max_width=100, font_name="Missing Font")
+
     def test_glyphs_are_rendered_in_the_supplied_font_and_preserve_case(self) -> None:
         layout = layout_text("Aa", max_width=300, left=0, top=0)
 

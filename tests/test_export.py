@@ -13,6 +13,21 @@ from scribble.layout import layout_document, layout_text
 
 
 class AnimationExportTests(unittest.TestCase):
+    def test_selected_font_is_used_in_exported_animation_frames(self) -> None:
+        frames = {
+            font_name: list(
+                animation_frames(
+                    layout_document("A", max_width=180, left=20, top=20, font_name=font_name),
+                    (240, 180),
+                    show_hand=False,
+                    zoom_out_at_end=False,
+                )
+            )
+            for font_name in ("Architects Daughter", "Handlee")
+        }
+
+        self.assertNotEqual(frames["Architects Daughter"][-1].tobytes(), frames["Handlee"][-1].tobytes())
+
     def test_stage_direction_pans_to_blank_space_and_finally_fits_all_blocks(self) -> None:
         document = layout_document("A\n[right]\nB", max_width=180, left=20, top=20)
         transparent_hand = Image.new("RGBA", (8, 8), (0, 0, 0, 0))

@@ -21,14 +21,26 @@ class SettingsTests(unittest.TestCase):
             "SHOWHAND=no\n"
             "ZOOMOUTATEND=maybe\n"
             "EXTRASECONDSATEND=9\n"
-            "VIDEOASPECTRATIO=43\n",
+            "VIDEOASPECTRATIO=43\n"
+            "FONT=Handlee\n",
             encoding="utf-8",
         )
 
         self.assertEqual(
             load_settings(self.path),
-            AppSettings(show_hand=False, zoom_out_at_end=True, extra_seconds_at_end=9, aspect_ratio="4:3"),
+            AppSettings(
+                show_hand=False,
+                zoom_out_at_end=True,
+                extra_seconds_at_end=9,
+                aspect_ratio="4:3",
+                font="Handlee",
+            ),
         )
+
+    def test_invalid_font_uses_default(self) -> None:
+        self.path.write_text("FONT=Unknown Font\n", encoding="utf-8")
+
+        self.assertEqual(load_settings(self.path), AppSettings())
 
     def test_partial_file_uses_defaults_for_missing_keys(self) -> None:
         self.path.write_text("SHOWHAND=no\n", encoding="utf-8")
@@ -40,7 +52,13 @@ class SettingsTests(unittest.TestCase):
             "# Keep this note\nSHOWHAND=yes\nCUSTOM=value\nZOOMOUTATEND=yes\n",
             encoding="utf-8",
         )
-        settings = AppSettings(show_hand=False, zoom_out_at_end=False, extra_seconds_at_end=7, aspect_ratio="4:3")
+        settings = AppSettings(
+            show_hand=False,
+            zoom_out_at_end=False,
+            extra_seconds_at_end=7,
+            aspect_ratio="4:3",
+            font="Permanent Marker",
+        )
 
         save_settings(settings, self.path)
 
@@ -48,6 +66,7 @@ class SettingsTests(unittest.TestCase):
         self.assertIn("# Keep this note\n", contents)
         self.assertIn("CUSTOM=value\n", contents)
         self.assertEqual(contents.count("SHOWHAND="), 1)
+        self.assertEqual(contents.count("FONT="), 1)
         self.assertEqual(load_settings(self.path), settings)
 
     def test_creates_missing_settings_file(self) -> None:

@@ -9,3 +9,6 @@ EXTRASECONDSATEND=5
 
 # Video aspect ratio (43 for 4:3 or 169 for 16:9)
 VIDEOASPECTRATIO=169
+
+# Font name
+FONT=Fuzzy Bubbles
