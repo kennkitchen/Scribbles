@@ -13,6 +13,52 @@ from scribble.layout import layout_document, layout_text
 
 
 class AnimationExportTests(unittest.TestCase):
+    def test_alignment_is_visible_in_regular_and_staged_export_frames(self) -> None:
+        regular_frames = {
+            alignment: list(
+                animation_frames(
+                    layout_text(f"[{alignment}]A", max_width=160, left=20, top=20),
+                    (240, 180),
+                    show_hand=False,
+                    zoom_out_at_end=False,
+                )
+            )
+            for alignment in ("left", "center", "right")
+        }
+
+        def ink_bounds(frame: Image.Image) -> tuple[int, int, int, int]:
+            ink = [
+                (x, y)
+                for y in range(frame.height)
+                for x in range(frame.width)
+                if all(channel < 100 for channel in frame.getpixel((x, y)))
+            ]
+            return (
+                min(x for x, _ in ink),
+                min(y for _, y in ink),
+                max(x for x, _ in ink) + 1,
+                max(y for _, y in ink) + 1,
+            )
+
+        left_bounds = ink_bounds(regular_frames["left"][-1])
+        center_bounds = ink_bounds(regular_frames["center"][-1])
+        right_bounds = ink_bounds(regular_frames["right"][-1])
+        self.assertLess(left_bounds[0], center_bounds[0])
+        self.assertLess(center_bounds[0], right_bounds[0])
+        self.assertAlmostEqual(right_bounds[2], 180, delta=2)
+
+        centered = layout_document("[center]A\n[pan right]\n[right]B", max_width=160, left=20, top=20)
+        left_aligned = layout_document("A\n[pan right]\n[right]B", max_width=160, left=20, top=20)
+        centered_frames = list(
+            animation_frames(centered, (240, 180), show_hand=False, zoom_out_at_end=False)
+        )
+        left_aligned_frames = list(
+            animation_frames(left_aligned, (240, 180), show_hand=False, zoom_out_at_end=False)
+        )
+        self.assertTrue(
+            any(left.tobytes() != right.tobytes() for left, right in zip(centered_frames, left_aligned_frames))
+        )
+
     def test_selected_font_is_used_in_exported_animation_frames(self) -> None:
         frames = {
             font_name: list(
@@ -29,7 +75,7 @@ class AnimationExportTests(unittest.TestCase):
         self.assertNotEqual(frames["Architects Daughter"][-1].tobytes(), frames["Handlee"][-1].tobytes())
 
     def test_stage_direction_pans_to_blank_space_and_finally_fits_all_blocks(self) -> None:
-        document = layout_document("A\n[right]\nB", max_width=180, left=20, top=20)
+        document = layout_document("A\n[pan right]\nB", max_width=180, left=20, top=20)
         transparent_hand = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
         frames = list(animation_frames(document, (240, 180), hand_image=transparent_hand))
 
@@ -58,7 +104,7 @@ class AnimationExportTests(unittest.TestCase):
         self.assertLess(final_bounds[2], frames[-1].width)
 
     def test_zoom_out_at_end_can_be_disabled_after_the_last_stage(self) -> None:
-        document = layout_document("A\n[right] B", max_width=180, left=20, top=20)
+        document = layout_document("A\n[pan right] B", max_width=180, left=20, top=20)
         transparent_hand = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
 
         zoomed_frames = list(animation_frames(document, (240, 180), hand_image=transparent_hand))
@@ -153,7 +199,7 @@ class AnimationExportTests(unittest.TestCase):
                     )
 
     def test_extra_seconds_hold_the_final_staged_view_with_or_without_zoom_and_hand(self) -> None:
-        document = layout_document("A\n[right] B[pause 1]", max_width=180, left=20, top=20)
+        document = layout_document("A\n[pan right] B[pause 1]", max_width=180, left=20, top=20)
         hand = Image.new("RGBA", (8, 8), (255, 0, 0, 255))
         fps = 5
 
@@ -191,7 +237,7 @@ class AnimationExportTests(unittest.TestCase):
                     )
 
     def test_zoom_disabled_setting_shortens_encoded_staged_video(self) -> None:
-        document = layout_document("A\n[right] B", max_width=120, left=12, top=12)
+        document = layout_document("A\n[pan right] B", max_width=120, left=12, top=12)
         with tempfile.TemporaryDirectory() as directory:
             zoomed_path = Path(directory) / "zoomed.mp4"
             final_stage_path = Path(directory) / "final-stage.mp4"
@@ -216,7 +262,7 @@ class AnimationExportTests(unittest.TestCase):
 
     def test_all_directions_find_blank_destinations_and_long_blocks_follow_vertically(self) -> None:
         document = layout_document(
-            "A\n[right] B\n[down] C\n[left] D\n[up] E",
+            "A\n[pan right] B\n[down] C\n[pan left] D\n[up] E",
             max_width=180,
             left=20,
             top=20,
@@ -256,12 +302,12 @@ class AnimationExportTests(unittest.TestCase):
                         )
                     )
 
-        long_document = layout_document("A\n" * 20 + "A\n[right] B", max_width=180, left=20, top=20)
+        long_document = layout_document("A\n" * 20 + "A\n[pan right] B", max_width=180, left=20, top=20)
         long_placements = _plan_stage_placements(long_document, (240, 180))
         self.assertGreater(long_placements[0].camera_after_writing[1], long_placements[0].camera[1])
 
     def test_stage_document_encodes_as_decodable_mp4(self) -> None:
-        document = layout_document("A\n[right] B", max_width=120, left=12, top=12)
+        document = layout_document("A\n[pan right] B", max_width=120, left=12, top=12)
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "stages.mp4"
             export_animation_mp4(document, (160, 120), destination)
@@ -290,7 +336,7 @@ class AnimationExportTests(unittest.TestCase):
         transparent_hand = Image.new("RGBA", hand.size, (0, 0, 0, 0))
         layouts = (
             layout_text("A", max_width=200, left=20, top=20),
-            layout_document("A\n[right] B", max_width=180, left=20, top=20),
+            layout_document("A\n[pan right] B", max_width=180, left=20, top=20),
         )
 
         with patch("scribble.export._load_hand_image", side_effect=AssertionError("hand should not be loaded")):
@@ -333,7 +379,7 @@ class AnimationExportTests(unittest.TestCase):
         self.assertNotEqual(regular_frame.tobytes(), italic_frame.tobytes())
 
     def test_direction_cue_without_text_does_not_export(self) -> None:
-        document = layout_document("[right]", max_width=200)
+        document = layout_document("[pan right]", max_width=200)
 
         self.assertEqual(document.preview.glyphs, ())
         with self.assertRaisesRegex(ValueError, "There is no writing"):
@@ -355,7 +401,7 @@ class AnimationExportTests(unittest.TestCase):
         self.assertNotEqual(frames[20].tobytes(), frames[22].tobytes())
 
     def test_pause_before_direction_cue_happens_before_the_pan(self) -> None:
-        document = layout_document("A\n[pause 2]\n[right]B", max_width=180, left=20, top=20)
+        document = layout_document("A\n[pause 2]\n[pan right]B", max_width=180, left=20, top=20)
         placements = _plan_stage_placements(document, (240, 180))
         hand = Image.new("RGBA", (8, 8), (255, 0, 0, 255))
         frames = list(animation_frames(document, (240, 180), fps=10, hand_image=hand))
@@ -499,7 +545,7 @@ class AnimationExportTests(unittest.TestCase):
     def test_aspect_ratio_is_encoded_for_regular_and_staged_documents(self) -> None:
         layouts = (
             layout_text("A", max_width=200, left=12, top=12),
-            layout_document("A\n[right] B", max_width=120, left=12, top=12),
+            layout_document("A\n[pan right] B", max_width=120, left=12, top=12),
         )
         cases = (
             (layouts[0], "16:9", False, True),

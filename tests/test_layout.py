@@ -16,7 +16,7 @@ class TextLayoutTests(unittest.TestCase):
         self.assertEqual(len({layout.glyphs[0].image.tobytes() for layout in layouts.values()}), len(FONT_NAMES))
 
     def test_selected_font_is_shared_by_preview_and_stage_layouts(self) -> None:
-        document = layout_document("A\n[right] B", max_width=500, font_name="Handlee")
+        document = layout_document("A\n[pan right] B", max_width=500, font_name="Handlee")
 
         self.assertEqual(
             [glyph.image.tobytes() for glyph in document.preview.glyphs],
@@ -83,6 +83,52 @@ class TextLayoutTests(unittest.TestCase):
         self.assertGreater(words.glyphs[1].y, words.glyphs[0].y)
         self.assertGreater(long_word.line_count, 1)
 
+    def test_alignment_cues_position_left_center_and_right_lines(self) -> None:
+        left = layout_text("A", max_width=200, left=10, top=0)
+        center = layout_text("[center]A", max_width=200, left=10, top=0)
+        right = layout_text("[right]A", max_width=200, left=10, top=0)
+
+        self.assertGreater(center.glyphs[0].x, left.glyphs[0].x)
+        self.assertGreater(right.glyphs[0].x, center.glyphs[0].x)
+        self.assertAlmostEqual(right.glyphs[0].x + right.glyphs[0].image.width, 210)
+
+    def test_alignment_change_starts_a_line_and_applies_to_wrapped_lines(self) -> None:
+        inline = layout_text("A [right]B", max_width=100, left=10, top=0)
+        wrapped = layout_text("[center]A A A", max_width=100, left=10, top=0)
+        standalone = layout_text("A\n[center]\nB", max_width=200, left=10, top=0)
+        trailing = layout_text("A[center]", max_width=200, left=10, top=0)
+
+        self.assertGreater(inline.glyphs[1].y, inline.glyphs[0].y)
+        self.assertAlmostEqual(inline.glyphs[1].x + inline.glyphs[1].image.width, 110)
+        self.assertGreaterEqual(wrapped.line_count, 2)
+        self.assertEqual(standalone.line_count, 2)
+        self.assertEqual(trailing.line_count, 1)
+        self.assertGreater(standalone.glyphs[1].x, standalone.glyphs[0].x)
+        for line_y in {glyph.y for glyph in wrapped.glyphs}:
+            line = [glyph for glyph in wrapped.glyphs if glyph.y == line_y]
+            line_center = (min(glyph.x for glyph in line) + max(glyph.x + glyph.image.width for glyph in line)) / 2
+            self.assertAlmostEqual(line_center, 60, delta=2)
+
+    def test_alignment_cues_do_not_shift_markdown_pause_positions_or_stage_state(self) -> None:
+        document = layout_document(
+            "[center] **A[pause 2] B**\n[pan right]\n[right]C[pause]",
+            max_width=300,
+            left=10,
+            top=0,
+        )
+
+        self.assertEqual(
+            [(block.direction, block.alignment) for block in document.blocks],
+            [(None, "left"), ("right", "center")],
+        )
+        self.assertEqual([(pause.glyph_index, pause.seconds) for pause in document.blocks[0].pauses], [(1, 2)])
+        self.assertEqual([(pause.glyph_index, pause.seconds) for pause in document.blocks[1].pauses], [(1, 1)])
+        self.assertGreater(document.blocks[0].layout.glyphs[0].x, 10)
+        self.assertAlmostEqual(
+            document.blocks[1].layout.glyphs[0].x + document.blocks[1].layout.glyphs[0].image.width,
+            310,
+        )
+
     def test_whitespace_separates_words_without_becoming_a_glyph(self) -> None:
         one_space = layout_text("A B", max_width=300, left=0, top=0)
         several_spaces = layout_text("A   B", max_width=300, left=0, top=0)
@@ -107,7 +153,7 @@ class TextLayoutTests(unittest.TestCase):
 
     def test_stage_directions_split_blocks_and_are_removed_from_preview(self) -> None:
         document = layout_document(
-            "This is a test. This is only a test.\n\n[right]\nEvery good boy does fine.",
+            "This is a test. This is only a test.\n\n[pan right]\nEvery good boy does fine.",
             max_width=500,
         )
 
@@ -125,7 +171,7 @@ class TextLayoutTests(unittest.TestCase):
         self.assertTrue(document.has_stage_directions)
 
     def test_stage_cues_can_prefix_text_and_empty_blocks_are_ignored(self) -> None:
-        blocks = parse_stage_directions("[down] Second block\n[left]\n[up] Third block")
+        blocks = parse_stage_directions("[down] Second block\n[pan left]\n[up] Third block")
 
         self.assertEqual(
             [(block.direction, block.text) for block in blocks],
@@ -133,9 +179,9 @@ class TextLayoutTests(unittest.TestCase):
         )
 
     def test_unrecognized_bracketed_text_remains_ordinary_text(self) -> None:
-        blocks = parse_stage_directions("[center] Keep this text")
+        blocks = parse_stage_directions("[unknown] Keep this text")
 
-        self.assertEqual([(block.direction, block.text) for block in blocks], [(None, "[center] Keep this text")])
+        self.assertEqual([(block.direction, block.text) for block in blocks], [(None, "[unknown] Keep this text")])
 
     def test_pause_cues_are_removed_and_recorded_at_their_glyph_positions(self) -> None:
         document = layout_document("A[pause] B\n[pause 2]\nC[pause 3]", max_width=500)
@@ -165,7 +211,7 @@ class TextLayoutTests(unittest.TestCase):
         self.assertEqual(document.blocks[0].pauses[0].glyph_index, 1)
 
     def test_pause_cues_keep_their_order_around_direction_cues(self) -> None:
-        document = layout_document("A\n[pause 2]\n[right] [pause]B", max_width=300)
+        document = layout_document("A\n[pause 2]\n[pan right] [pause]B", max_width=300)
 
         self.assertEqual([(block.direction, block.text) for block in document.blocks], [(None, "A"), ("right", "B")])
         self.assertEqual([(pause.glyph_index, pause.seconds) for pause in document.blocks[0].pauses], [(1, 2)])

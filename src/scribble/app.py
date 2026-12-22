@@ -232,7 +232,8 @@ class ScribbleApp:
                 dialog,
                 text=(
                     "Markdown: *italic*, **bold**, or ***both***; escape literal markers with \\* or \\_. "
-                    "Optional video cues: start a line with [up], [down], [left], or [right] to pan; "
+                    "Alignment: [left], [center], or [right] applies to following text. "
+                    "Optional video cues: start a line with [up], [down], [pan left], or [pan right] to pan; "
                     "use [pause] or [pause 2] to pause for seconds."
                 ),
                 wraplength=480,

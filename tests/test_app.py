@@ -149,6 +149,14 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.assertIsNone(self.app._current_document)
         self.assertEqual(self.app._board_source_text, "")
 
+    def test_alignment_directives_are_used_in_the_preview_layout(self) -> None:
+        self.app.start_document("[center]A\n[right]B")
+
+        assert self.app._current_document is not None
+        preview = self.app._current_document.preview
+        self.assertGreater(preview.glyphs[0].x, 48)
+        self.assertGreater(preview.glyphs[1].x, preview.glyphs[0].x)
+
     def test_settings_are_loaded_on_start_and_saved_by_file_exit(self) -> None:
         self.settings_path.write_text(
             "SHOWHAND=no\nZOOMOUTATEND=no\nEXTRASECONDSATEND=7\nVIDEOASPECTRATIO=43\nFONT=Handlee\n",

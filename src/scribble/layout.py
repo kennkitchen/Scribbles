@@ -32,6 +32,7 @@ class _InlineToken:
     value: str
     source_index: int
     marker: bool = False
+    alignment: str = "left"
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,7 @@ class _StyledCharacter:
     source_index: int
     bold: bool
     italic: bool
+    alignment: str
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,7 @@ class StageText:
     direction: str | None
     text: str
     pauses: tuple[StagePause, ...]
+    alignment: str = "left"
 
 
 @dataclass(frozen=True)
@@ -70,6 +73,7 @@ class StageLayoutBlock:
     text: str
     layout: TextLayout
     pauses: tuple[StagePause, ...]
+    alignment: str = "left"
 
 
 @dataclass(frozen=True)
@@ -152,13 +156,43 @@ def _render_glyph(
     return image, advance, -left_pad, -vertical_pad
 
 
-def _parse_inline_markdown(text: str) -> tuple[_StyledCharacter, ...]:
+_ALIGNMENT_CUE = re.compile(r"\[(left|center|right)\]", re.IGNORECASE)
+
+
+def _parse_inline_markdown(text: str, initial_alignment: str = "left") -> tuple[_StyledCharacter, ...]:
     tokens: list[_InlineToken] = []
     index = 0
+    alignment = initial_alignment
+    line_has_text = False
+    alignment_break_pending = False
+    alignment_line_pending = False
     while index < len(text):
+        alignment_cue = _ALIGNMENT_CUE.match(text, index)
+        if alignment_cue is not None:
+            alignment = alignment_cue.group(1).lower()
+            if line_has_text:
+                line_has_text = False
+                alignment_break_pending = True
+                alignment_line_pending = False
+            elif not alignment_break_pending:
+                alignment_line_pending = True
+            index = alignment_cue.end()
+            continue
         character = text[index]
+        if character == "\n":
+            if alignment_line_pending:
+                alignment_line_pending = False
+                index += 1
+                continue
+            alignment_break_pending = False
         if character == "\\" and index + 1 < len(text) and text[index + 1] in "*_":
-            tokens.append(_InlineToken(text[index + 1], index))
+            if alignment_break_pending:
+                tokens.append(_InlineToken("\n", index, alignment=alignment))
+                alignment_break_pending = False
+            tokens.append(_InlineToken(text[index + 1], index, alignment=alignment))
+            if not text[index + 1].isspace():
+                line_has_text = True
+                alignment_line_pending = False
             index += 2
             continue
         if character in "*_":
@@ -167,10 +201,18 @@ def _parse_inline_markdown(text: str) -> tuple[_StyledCharacter, ...]:
                 run_end += 1
             run_length = run_end - index
             if run_length <= 3:
-                tokens.append(_InlineToken(text[index:run_end], index, marker=True))
+                tokens.append(_InlineToken(text[index:run_end], index, marker=True, alignment=alignment))
                 index = run_end
                 continue
-        tokens.append(_InlineToken(character, index))
+        if alignment_break_pending and not character.isspace():
+            tokens.append(_InlineToken("\n", index, alignment=alignment))
+            alignment_break_pending = False
+        tokens.append(_InlineToken(character, index, alignment=alignment))
+        if character == "\n":
+            line_has_text = False
+        elif not character.isspace():
+            line_has_text = True
+            alignment_line_pending = False
         index += 1
 
     marker_pairs: dict[int, int] = {}
@@ -207,6 +249,7 @@ def _parse_inline_markdown(text: str) -> tuple[_StyledCharacter, ...]:
                             token.source_index + marker_offset,
                             any(len(marker) in (2, 3) for marker in active_markers),
                             any(len(marker) in (1, 3) for marker in active_markers),
+                            token.alignment,
                         )
                     )
             continue
@@ -216,12 +259,13 @@ def _parse_inline_markdown(text: str) -> tuple[_StyledCharacter, ...]:
                 token.source_index,
                 any(len(marker) in (2, 3) for marker in active_markers),
                 any(len(marker) in (1, 3) for marker in active_markers),
+                token.alignment,
             )
         )
     return tuple(characters)
 
 
-_STAGE_CUE = re.compile(r"^\s*\[(up|down|left|right)\]\s*(.*)$", re.IGNORECASE)
+_STAGE_CUE = re.compile(r"^\s*\[(up|down|pan\s+(?:left|right))\]\s*(.*)$", re.IGNORECASE)
 _PAUSE_CUE = re.compile(r"\[pause(?:\s+(\d+))?\]", re.IGNORECASE)
 
 
@@ -232,12 +276,14 @@ def parse_stage_directions(text: str) -> tuple[StageText, ...]:
     pauses: list[tuple[int, int]] = []
     direction: str | None = None
     line_started = False
+    alignment = "left"
+    block_alignment = "left"
 
     def append_text(value: str) -> None:
         parts.append(value)
 
     def process_line(line: str, *, is_direction_line: bool = False) -> None:
-        nonlocal line_started
+        nonlocal alignment, line_started
         tokens: list[tuple[str, int | None]] = []
         cursor = 0
         for cue in _PAUSE_CUE.finditer(line):
@@ -249,6 +295,18 @@ def parse_stage_directions(text: str) -> tuple[StageText, ...]:
         has_pause = any(seconds is not None for _, seconds in tokens)
         line_text = "".join(value for value, seconds in tokens if seconds is None)
         pause_only = has_pause and not line_text.strip()
+        for cue in _ALIGNMENT_CUE.finditer(line_text):
+            alignment = cue.group(1).lower()
+        alignment_only = bool(_ALIGNMENT_CUE.search(line_text)) and not _ALIGNMENT_CUE.sub("", line_text).strip()
+
+        if alignment_only:
+            for value, seconds in tokens:
+                if seconds is None:
+                    append_text(value)
+                else:
+                    pauses.append((sum(map(len, parts)), seconds))
+            line_started = False
+            return
 
         if not is_direction_line and not pause_only:
             if line_started:
@@ -265,12 +323,12 @@ def parse_stage_directions(text: str) -> tuple[StageText, ...]:
             line_started = True
 
     def finish_block() -> None:
-        nonlocal line_started
+        nonlocal block_alignment, line_started
         raw_content = "".join(parts)
         leading_whitespace = len(raw_content) - len(raw_content.lstrip())
         content = raw_content.strip()
         if content:
-            styled_characters = _parse_inline_markdown(content)
+            styled_characters = _parse_inline_markdown(content, block_alignment)
             mapped_pauses = tuple(
                 StagePause(
                     sum(
@@ -281,17 +339,18 @@ def parse_stage_directions(text: str) -> tuple[StageText, ...]:
                 )
                 for source_offset, seconds in pauses
             )
-            blocks.append(StageText(direction, content, mapped_pauses))
+            blocks.append(StageText(direction, content, mapped_pauses, block_alignment))
         parts.clear()
         pauses.clear()
         line_started = False
+        block_alignment = alignment
 
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     for line in normalized.split("\n"):
         cue = _STAGE_CUE.match(line)
         if cue is not None:
             finish_block()
-            direction = cue.group(1).lower()
+            direction = cue.group(1).lower().replace("pan ", "")
             process_line(cue.group(2), is_direction_line=True)
         else:
             process_line(line)
@@ -311,8 +370,15 @@ def layout_document(
         StageLayoutBlock(
             stage.direction,
             stage.text,
-            layout_text(stage.text, max_width, font_name=font_name, **layout_options),
+            layout_text(
+                stage.text,
+                max_width,
+                font_name=font_name,
+                initial_alignment=stage.alignment,
+                **layout_options,
+            ),
             stage.pauses,
+            stage.alignment,
         )
         for stage in parse_stage_directions(text)
     )
@@ -326,6 +392,7 @@ def layout_text(
     max_width: float,
     *,
     font_name: str = DEFAULT_FONT_NAME,
+    initial_alignment: str = "left",
     left: float = 48,
     top: float = 54,
     font_size: int = 42,
@@ -349,9 +416,44 @@ def layout_text(
     line_count = 1
     glyphs: list[Glyph] = []
     strokes: list[Stroke] = []
+    glyph_alignments: list[str] = []
+    line_start_index = 0
+
+    def align_current_line() -> None:
+        nonlocal line_start_index, widest
+        line_end_index = len(glyphs)
+        if line_end_index == line_start_index:
+            return
+        line_glyphs = glyphs[line_start_index:line_end_index]
+        line_left = min(glyph.x for glyph in line_glyphs)
+        line_right = max(glyph.x + glyph.image.width for glyph in line_glyphs)
+        line_alignment = glyph_alignments[line_start_index]
+        if line_alignment == "center":
+            shift = (left + line_limit - line_right - line_left) / 2
+        elif line_alignment == "right":
+            shift = line_limit - line_right
+        else:
+            shift = 0
+        if shift:
+            for glyph_index in range(line_start_index, line_end_index):
+                glyph = glyphs[glyph_index]
+                glyphs[glyph_index] = Glyph(
+                    glyph.character,
+                    glyph.x + shift,
+                    glyph.y,
+                    glyph.image,
+                    glyph.bold,
+                    glyph.italic,
+                )
+                stroke = strokes[glyph_index]
+                strokes[glyph_index] = Stroke(tuple((x + shift, y) for x, y in stroke.points))
+            line_right += shift
+        widest = max(widest, line_right)
+        line_start_index = line_end_index
 
     def new_line() -> None:
         nonlocal x, y, line_count
+        align_current_line()
         x = left
         y += line_advance
         line_count += 1
@@ -379,6 +481,7 @@ def layout_text(
         glyph_y = y + offset_y
         glyph = Glyph(character.character, glyph_x, glyph_y, image, character.bold, character.italic)
         glyphs.append(glyph)
+        glyph_alignments.append(character.alignment)
         baseline = glyph_y + ascent + max(1, round(font.size / 36)) if character.bold else glyph_y + ascent
         strokes.append(Stroke(((glyph_x, baseline), (glyph_x + image.width, baseline))))
         widest = max(widest, glyph_x + image.width)
@@ -393,7 +496,10 @@ def layout_text(
             paragraphs[-1].append(word.copy())
             word.clear()
 
-    for character in _parse_inline_markdown(text.replace("\r\n", "\n").replace("\r", "\n")):
+    for character in _parse_inline_markdown(
+        text.replace("\r\n", "\n").replace("\r", "\n"),
+        initial_alignment,
+    ):
         if character.character == "\n":
             finish_word()
             paragraphs.append([])
@@ -425,4 +531,5 @@ def layout_text(
         if paragraph_index < len(paragraphs) - 1:
             new_line()
 
+    align_current_line()
     return TextLayout(tuple(strokes), tuple(glyphs), widest, max(tallest, y + line_height), line_count)
