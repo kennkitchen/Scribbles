@@ -262,7 +262,7 @@ class AnimationExportTests(unittest.TestCase):
 
     def test_all_directions_find_blank_destinations_and_long_blocks_follow_vertically(self) -> None:
         document = layout_document(
-            "A\n[pan right] B\n[down] C\n[pan left] D\n[up] E",
+            "A\n[pan right] B\n[pan down] C\n[pan left] D\n[pan up] E",
             max_width=180,
             left=20,
             top=20,

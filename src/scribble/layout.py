@@ -265,7 +265,7 @@ def _parse_inline_markdown(text: str, initial_alignment: str = "left") -> tuple[
     return tuple(characters)
 
 
-_STAGE_CUE = re.compile(r"^\s*\[(up|down|pan\s+(?:left|right))\]\s*(.*)$", re.IGNORECASE)
+_STAGE_CUE = re.compile(r"^\s*\[pan\s+(up|down|left|right)\]\s*(.*)$", re.IGNORECASE)
 _PAUSE_CUE = re.compile(r"\[pause(?:\s+(\d+))?\]", re.IGNORECASE)
 
 
@@ -350,7 +350,7 @@ def parse_stage_directions(text: str) -> tuple[StageText, ...]:
         cue = _STAGE_CUE.match(line)
         if cue is not None:
             finish_block()
-            direction = cue.group(1).lower().replace("pan ", "")
+            direction = cue.group(1).lower()
             process_line(cue.group(2), is_direction_line=True)
         else:
             process_line(line)

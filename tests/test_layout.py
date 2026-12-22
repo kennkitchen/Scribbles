@@ -171,11 +171,27 @@ class TextLayoutTests(unittest.TestCase):
         self.assertTrue(document.has_stage_directions)
 
     def test_stage_cues_can_prefix_text_and_empty_blocks_are_ignored(self) -> None:
-        blocks = parse_stage_directions("[down] Second block\n[pan left]\n[up] Third block")
+        blocks = parse_stage_directions("[pan down] Second block\n[pan left]\n[pan up] Third block")
 
         self.assertEqual(
             [(block.direction, block.text) for block in blocks],
             [("down", "Second block"), ("up", "Third block")],
+        )
+
+    def test_vertical_pan_cues_accept_mixed_case_and_whitespace(self) -> None:
+        blocks = parse_stage_directions("[PaN\tUp] First\n[pan   down]Second")
+
+        self.assertEqual(
+            [(block.direction, block.text) for block in blocks],
+            [("up", "First"), ("down", "Second")],
+        )
+
+    def test_vertical_cues_without_pan_prefix_remain_ordinary_text(self) -> None:
+        blocks = parse_stage_directions("[up] First\n[down] Second")
+
+        self.assertEqual(
+            [(block.direction, block.text) for block in blocks],
+            [(None, "[up] First\n[down] Second")],
         )
 
     def test_unrecognized_bracketed_text_remains_ordinary_text(self) -> None:
