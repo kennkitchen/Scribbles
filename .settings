@@ -1,0 +1,11 @@
+# Show hand? (yes/no)
+SHOWHAND=yes
+
+# Zoom out at end? (yes/no)
+ZOOMOUTATEND=no
+
+# Add extra seconds to the end of the video? (0-9)
+EXTRASECONDSATEND=5
+
+# Video aspect ratio (43 for 4:3 or 169 for 16:9)
+VIDEOASPECTRATIO=169

@@ -10,6 +10,7 @@ from PIL import ImageTk
 from .animation import StrokeAnimator
 from .export import VIDEO_ASPECT_RATIOS, export_animation_mp4
 from .layout import DocumentLayout, Point, TextLayout, layout_document
+from .settings import AppSettings, SETTINGS_PATH, load_settings, save_settings
 from .style import (
     HAND_IMAGE,
     HAND_PARK_DELAY_MS,
@@ -36,12 +37,23 @@ class ScribbleApp:
         self._editor_text: tk.Text | None = None
         self._editor_path: Path | None = None
         self._editor_original_text = ""
-        self._show_hand_var = tk.BooleanVar(master=self.root, value=True)
-        self._zoom_out_at_end_var = tk.BooleanVar(master=self.root, value=True)
-        self._extra_seconds_at_end_var = tk.IntVar(master=self.root, value=0)
-        self._aspect_ratio_var = tk.StringVar(master=self.root, value="16:9")
+        self._settings_path = SETTINGS_PATH
+        try:
+            settings = load_settings(self._settings_path)
+        except (OSError, UnicodeError) as error:
+            messagebox.showerror(
+                "Settings Error",
+                f"Could not load settings from {self._settings_path}:\n{error}",
+                parent=self.root,
+            )
+            settings = AppSettings()
+        self._show_hand_var = tk.BooleanVar(master=self.root, value=settings.show_hand)
+        self._zoom_out_at_end_var = tk.BooleanVar(master=self.root, value=settings.zoom_out_at_end)
+        self._extra_seconds_at_end_var = tk.IntVar(master=self.root, value=settings.extra_seconds_at_end)
+        self._aspect_ratio_var = tk.StringVar(master=self.root, value=settings.aspect_ratio)
         self._hand_present = False
         self._build_menu()
+        self.root.protocol("WM_DELETE_WINDOW", self._exit_application)
 
         board = ttk.Frame(root, padding=12)
         board.pack(fill="both", expand=True)
@@ -105,7 +117,7 @@ class ScribbleApp:
         self._file_menu.add_command(label="Export as MP4...", command=self.export_document)
         self._export_menu_index = self._file_menu.index("end")
         self._file_menu.add_separator()
-        self._file_menu.add_command(label="Exit", command=self.root.destroy)
+        self._file_menu.add_command(label="Exit", command=self._exit_application)
         menu_bar.add_cascade(label="File", menu=self._file_menu)
         self._settings_menu = tk.Menu(menu_bar, tearoff=False)
         self._settings_menu.add_checkbutton(
@@ -135,6 +147,24 @@ class ScribbleApp:
         self._settings_menu.add_cascade(label="Video aspect ratio:", menu=self._aspect_ratio_menu)
         menu_bar.add_cascade(label="Settings", menu=self._settings_menu)
         self.root.configure(menu=menu_bar)
+
+    def _exit_application(self) -> None:
+        settings = AppSettings(
+            show_hand=self._show_hand_var.get(),
+            zoom_out_at_end=self._zoom_out_at_end_var.get(),
+            extra_seconds_at_end=self._extra_seconds_at_end_var.get(),
+            aspect_ratio=self._aspect_ratio_var.get(),
+        )
+        try:
+            save_settings(settings, self._settings_path)
+        except (OSError, UnicodeError, ValueError) as error:
+            messagebox.showerror(
+                "Settings Error",
+                f"Could not save settings to {self._settings_path}:\n{error}",
+                parent=self.root,
+            )
+            return
+        self.root.destroy()
 
     def _load_hand_image(self) -> tk.PhotoImage:
         image = tk.PhotoImage(master=self.root, file=str(HAND_IMAGE))

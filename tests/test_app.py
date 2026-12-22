@@ -9,11 +9,15 @@ from scribble.app import ScribbleApp
 
 class ScribbleAppFileTests(unittest.TestCase):
     def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.settings_path = Path(self.temp_dir.name) / ".settings"
+        self.settings_path_patch = patch("scribble.app.SETTINGS_PATH", self.settings_path)
+        self.settings_path_patch.start()
+        self.addCleanup(self.settings_path_patch.stop)
         self.root = tk.Tk()
         self.root.withdraw()
         self.app = ScribbleApp(self.root)
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp_dir.cleanup)
 
     def tearDown(self) -> None:
         self.root.destroy()
@@ -112,6 +116,79 @@ class ScribbleAppFileTests(unittest.TestCase):
             extra_seconds_at_end=7,
             aspect_ratio="4:3",
         )
+
+    def test_settings_are_loaded_on_start_and_saved_by_file_exit(self) -> None:
+        self.settings_path.write_text(
+            "SHOWHAND=no\nZOOMOUTATEND=no\nEXTRASECONDSATEND=7\nVIDEOASPECTRATIO=43\n",
+            encoding="utf-8",
+        )
+        loaded_root = tk.Tk()
+        loaded_root.withdraw()
+        loaded_app = ScribbleApp(loaded_root)
+        self.addCleanup(loaded_root.destroy)
+        self.assertFalse(loaded_app._show_hand_var.get())
+        self.assertFalse(loaded_app._zoom_out_at_end_var.get())
+        self.assertEqual(loaded_app._extra_seconds_at_end_var.get(), 7)
+        self.assertEqual(loaded_app._aspect_ratio_var.get(), "4:3")
+
+        loaded_app._show_hand_var.set(True)
+        loaded_app._zoom_out_at_end_var.set(True)
+        loaded_app._extra_seconds_at_end_var.set(3)
+        loaded_app._aspect_ratio_var.set("16:9")
+        with patch.object(loaded_root, "destroy") as destroy:
+            loaded_app._file_menu.invoke("end")
+
+        destroy.assert_called_once_with()
+        self.assertIn("SHOWHAND=yes", self.settings_path.read_text(encoding="utf-8"))
+        self.assertIn("ZOOMOUTATEND=yes", self.settings_path.read_text(encoding="utf-8"))
+        self.assertIn("EXTRASECONDSATEND=3", self.settings_path.read_text(encoding="utf-8"))
+        self.assertIn("VIDEOASPECTRATIO=169", self.settings_path.read_text(encoding="utf-8"))
+
+        next_root = tk.Tk()
+        next_root.withdraw()
+        next_app = ScribbleApp(next_root)
+        self.addCleanup(next_root.destroy)
+        self.assertTrue(next_app._show_hand_var.get())
+        self.assertTrue(next_app._zoom_out_at_end_var.get())
+        self.assertEqual(next_app._extra_seconds_at_end_var.get(), 3)
+        self.assertEqual(next_app._aspect_ratio_var.get(), "16:9")
+
+    def test_window_close_saves_settings_before_destroying(self) -> None:
+        self.app._show_hand_var.set(False)
+        callback = self.root.protocol("WM_DELETE_WINDOW")
+
+        with patch.object(self.root, "destroy") as destroy:
+            self.root.tk.call(callback)
+
+        destroy.assert_called_once_with()
+        self.assertEqual(self.settings_path.read_text(encoding="utf-8").splitlines()[0], "SHOWHAND=no")
+
+    def test_settings_save_failure_reports_error_and_keeps_window_open(self) -> None:
+        with (
+            patch("scribble.app.save_settings", side_effect=OSError("write failed")),
+            patch("scribble.app.messagebox.showerror") as show_error,
+            patch.object(self.root, "destroy") as destroy,
+        ):
+            self.app._exit_application()
+
+        show_error.assert_called_once()
+        destroy.assert_not_called()
+
+    def test_settings_load_failure_reports_error_and_uses_defaults(self) -> None:
+        root = tk.Tk()
+        root.withdraw()
+        with (
+            patch("scribble.app.load_settings", side_effect=OSError("read failed")),
+            patch("scribble.app.messagebox.showerror") as show_error,
+        ):
+            app = ScribbleApp(root)
+
+        self.addCleanup(root.destroy)
+        show_error.assert_called_once()
+        self.assertTrue(app._show_hand_var.get())
+        self.assertTrue(app._zoom_out_at_end_var.get())
+        self.assertEqual(app._extra_seconds_at_end_var.get(), 0)
+        self.assertEqual(app._aspect_ratio_var.get(), "16:9")
 
     def test_save_as_writes_utf8_content_with_scrib_extension(self) -> None:
         destination = Path(self.temp_dir.name) / "notes.txt"
