@@ -9,7 +9,14 @@ import imageio_ffmpeg
 from PIL import Image
 
 from .animation import ANIMATION_DELAY_MS, ANIMATION_STEPS_PER_SEGMENT, hand_bounce_offset
-from .layout import DocumentLayout, Point, StageLayoutBlock, TextLayout
+from .layout import (
+    DocumentLayout,
+    Point,
+    StageLayoutBlock,
+    TextLayout,
+    realign_document_layout,
+    realign_text_layout,
+)
 from .style import (
     BOARD_COLOR,
     HAND_IMAGE,
@@ -439,6 +446,11 @@ def animation_frames(
     if fps <= 0:
         raise ValueError("Frame rate must be positive.")
     size = _output_size(size, aspect_ratio)
+    if aspect_ratio is not None:
+        if isinstance(layout, DocumentLayout):
+            layout = realign_document_layout(layout, size[0])
+        else:
+            layout = realign_text_layout(layout, size[0])
     if isinstance(layout, DocumentLayout):
         if not layout.preview.strokes or not layout.preview.glyphs:
             raise ValueError("There is no writing to export.")

@@ -1,7 +1,7 @@
 import unittest
 
 from scribble.fonts import FONT_NAMES, FONT_PATHS
-from scribble.layout import layout_document, layout_text, parse_stage_directions
+from scribble.layout import layout_document, layout_text, parse_stage_directions, realign_text_layout
 
 
 class TextLayoutTests(unittest.TestCase):
@@ -108,6 +108,38 @@ class TextLayoutTests(unittest.TestCase):
             line = [glyph for glyph in wrapped.glyphs if glyph.y == line_y]
             line_center = (min(glyph.x for glyph in line) + max(glyph.x + glyph.image.width for glyph in line)) / 2
             self.assertAlmostEqual(line_center, 60, delta=2)
+
+    def test_export_realigns_wrapped_styled_lines_without_mutating_preview_layout(self) -> None:
+        layout = layout_text("[center]A **B** C D\n[right]E", max_width=100, left=20, top=0)
+        original_glyph_x = tuple(glyph.x for glyph in layout.glyphs)
+        original_stroke_x = tuple(stroke.points[0][0] for stroke in layout.strokes)
+        aligned = realign_text_layout(layout, 300)
+
+        self.assertGreaterEqual(layout.line_count, 3)
+        self.assertEqual(aligned.line_count, layout.line_count)
+        self.assertEqual(tuple(glyph.x for glyph in layout.glyphs), original_glyph_x)
+        self.assertEqual(tuple(stroke.points[0][0] for stroke in layout.strokes), original_stroke_x)
+        self.assertTrue(any(glyph.bold for glyph in aligned.glyphs))
+
+        lines: dict[int, list[int]] = {}
+        for glyph_index, line_index in enumerate(aligned.glyph_lines):
+            lines.setdefault(line_index, []).append(glyph_index)
+        for indices in lines.values():
+            glyphs = [aligned.glyphs[index] for index in indices]
+            left = min(glyph.x for glyph in glyphs)
+            right = max(glyph.x + glyph.image.width for glyph in glyphs)
+            alignment = aligned.glyph_alignments[indices[0]]
+            if alignment == "center":
+                self.assertAlmostEqual((left + right) / 2, 150)
+            else:
+                self.assertAlmostEqual(right, 280)
+            for index in indices:
+                shift = aligned.glyphs[index].x - layout.glyphs[index].x
+                self.assertAlmostEqual(
+                    aligned.strokes[index].points[0][0] - layout.strokes[index].points[0][0],
+                    shift,
+                )
+                self.assertEqual(aligned.glyphs[index].y, layout.glyphs[index].y)
 
     def test_alignment_cues_do_not_shift_markdown_pause_positions_or_stage_state(self) -> None:
         document = layout_document(

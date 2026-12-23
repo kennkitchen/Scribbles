@@ -1,5 +1,5 @@
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 import re
 
@@ -51,6 +51,9 @@ class TextLayout:
     width: float
     height: float
     line_count: int
+    glyph_alignments: tuple[str, ...] = ()
+    glyph_lines: tuple[int, ...] = ()
+    left_margin: float = 48
 
 
 @dataclass(frozen=True)
@@ -387,6 +390,48 @@ def layout_document(
     return DocumentLayout(preview, blocks)
 
 
+def realign_text_layout(layout: TextLayout, viewport_width: float) -> TextLayout:
+    """Re-align existing centered and right-aligned lines within an export viewport."""
+    if (
+        not layout.glyphs
+        or len(layout.glyph_alignments) != len(layout.glyphs)
+        or len(layout.glyph_lines) != len(layout.glyphs)
+    ):
+        return layout
+
+    margin = min(max(0.0, layout.left_margin), max(0.0, viewport_width / 2))
+    line_indices: dict[int, list[int]] = {}
+    for glyph_index, line_index in enumerate(layout.glyph_lines):
+        line_indices.setdefault(line_index, []).append(glyph_index)
+
+    glyphs = list(layout.glyphs)
+    strokes = list(layout.strokes)
+    for indices in line_indices.values():
+        alignment = layout.glyph_alignments[indices[0]]
+        if alignment == "left":
+            continue
+        line_left = min(glyphs[index].x for index in indices)
+        line_right = max(glyphs[index].x + glyphs[index].image.width for index in indices)
+        if alignment == "center":
+            shift = viewport_width / 2 - (line_left + line_right) / 2
+        else:
+            shift = viewport_width - margin - line_right
+        for index in indices:
+            glyph = glyphs[index]
+            glyphs[index] = replace(glyph, x=glyph.x + shift)
+            stroke = strokes[index]
+            strokes[index] = Stroke(tuple((x + shift, y) for x, y in stroke.points))
+
+    width = max(glyph.x + glyph.image.width for glyph in glyphs)
+    return replace(layout, strokes=tuple(strokes), glyphs=tuple(glyphs), width=width)
+
+
+def realign_document_layout(document: DocumentLayout, viewport_width: float) -> DocumentLayout:
+    """Return a document whose preview and stage layouts fit the export viewport."""
+    blocks = tuple(replace(block, layout=realign_text_layout(block.layout, viewport_width)) for block in document.blocks)
+    return replace(document, preview=realign_text_layout(document.preview, viewport_width), blocks=blocks)
+
+
 def layout_text(
     text: str,
     max_width: float,
@@ -402,7 +447,7 @@ def layout_text(
 ) -> TextLayout:
     """Render text in the bundled font and position glyphs with wrapping."""
     if not text:
-        return TextLayout((), (), left, top, 0)
+        return TextLayout((), (), left, top, 0, left_margin=left)
 
     font = _font(font_name, font_size)
     ascent, descent = font.getmetrics()
@@ -417,7 +462,9 @@ def layout_text(
     glyphs: list[Glyph] = []
     strokes: list[Stroke] = []
     glyph_alignments: list[str] = []
+    glyph_lines: list[int] = []
     line_start_index = 0
+    line_index = 0
 
     def align_current_line() -> None:
         nonlocal line_start_index, widest
@@ -452,11 +499,12 @@ def layout_text(
         line_start_index = line_end_index
 
     def new_line() -> None:
-        nonlocal x, y, line_count
+        nonlocal x, y, line_count, line_index
         align_current_line()
         x = left
         y += line_advance
         line_count += 1
+        line_index += 1
 
     def word_width(word: list[_StyledCharacter]) -> float:
         return sum(
@@ -482,6 +530,7 @@ def layout_text(
         glyph = Glyph(character.character, glyph_x, glyph_y, image, character.bold, character.italic)
         glyphs.append(glyph)
         glyph_alignments.append(character.alignment)
+        glyph_lines.append(line_index)
         baseline = glyph_y + ascent + max(1, round(font.size / 36)) if character.bold else glyph_y + ascent
         strokes.append(Stroke(((glyph_x, baseline), (glyph_x + image.width, baseline))))
         widest = max(widest, glyph_x + image.width)
@@ -532,4 +581,13 @@ def layout_text(
             new_line()
 
     align_current_line()
-    return TextLayout(tuple(strokes), tuple(glyphs), widest, max(tallest, y + line_height), line_count)
+    return TextLayout(
+        tuple(strokes),
+        tuple(glyphs),
+        widest,
+        max(tallest, y + line_height),
+        line_count,
+        tuple(glyph_alignments),
+        tuple(glyph_lines),
+        left,
+    )

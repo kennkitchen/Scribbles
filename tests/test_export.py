@@ -542,6 +542,96 @@ class AnimationExportTests(unittest.TestCase):
                     self.assertGreaterEqual(frame.height, max(2, size[1] + size[1] % 2))
                     self.assertEqual(frame.width * ratio_height, frame.height * ratio_width)
 
+    def test_selected_aspect_ratio_controls_regular_and_staged_text_alignment(self) -> None:
+        def ink_bounds(frame: Image.Image) -> tuple[int, int, int, int]:
+            ink = [
+                (x, y)
+                for y in range(frame.height)
+                for x in range(frame.width)
+                if all(channel < 100 for channel in frame.getpixel((x, y)))
+            ]
+            return (
+                min(x for x, _ in ink),
+                min(y for _, y in ink),
+                max(x for x, _ in ink) + 1,
+                max(y for _, y in ink) + 1,
+            )
+
+        for aspect_ratio in VIDEO_ASPECT_RATIOS:
+            for alignment in ("center", "right"):
+                layout = layout_text(f"[{alignment}]A", max_width=100, left=20, top=20)
+                frame = list(
+                    animation_frames(
+                        layout,
+                        (160, 100),
+                        show_hand=False,
+                        zoom_out_at_end=False,
+                        aspect_ratio=aspect_ratio,
+                    )
+                )[-1]
+                bounds = ink_bounds(frame)
+                if alignment == "center":
+                    self.assertAlmostEqual((bounds[0] + bounds[2]) / 2, frame.width / 2, delta=2)
+                else:
+                    self.assertAlmostEqual(bounds[2], frame.width - 20, delta=2)
+
+            document = layout_document(
+                "[center]A[pause 1]\n[pan right][right]B",
+                max_width=100,
+                left=20,
+                top=20,
+            )
+            frames = list(
+                animation_frames(
+                    document,
+                    (160, 100),
+                    fps=10,
+                    show_hand=False,
+                    zoom_out_at_end=False,
+                    aspect_ratio=aspect_ratio,
+                )
+            )
+            center_bounds = ink_bounds(frames[5])
+            last_bounds = ink_bounds(frames[-1])
+            self.assertAlmostEqual((center_bounds[0] + center_bounds[2]) / 2, frames[5].width / 2, delta=2)
+            self.assertEqual(frames[5].tobytes(), frames[10].tobytes())
+            self.assertAlmostEqual(last_bounds[2], frames[-1].width - 20, delta=2)
+
+    def test_encoded_aspect_ratio_video_keeps_centered_text_in_the_video_center(self) -> None:
+        layout = layout_text("[center]A", max_width=100, left=20, top=20)
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "centered.mp4"
+            export_animation_mp4(
+                layout,
+                (160, 100),
+                destination,
+                fps=10,
+                show_hand=False,
+                zoom_out_at_end=False,
+                aspect_ratio="16:9",
+            )
+
+            reader = imageio_ffmpeg.read_frames(str(destination))
+            try:
+                metadata = next(reader)
+                frame_data = None
+                for frame_data in reader:
+                    pass
+            finally:
+                reader.close()
+
+        self.assertIsNotNone(frame_data)
+        assert frame_data is not None
+        frame = Image.frombytes("RGB", metadata["size"], frame_data)
+        ink = [
+            (x, y)
+            for y in range(frame.height)
+            for x in range(frame.width)
+            if all(channel < 100 for channel in frame.getpixel((x, y)))
+        ]
+        self.assertEqual(frame.width * 9, frame.height * 16)
+        self.assertAlmostEqual((min(x for x, _ in ink) + max(x for x, _ in ink) + 1) / 2, frame.width / 2, delta=2)
+
     def test_aspect_ratio_is_encoded_for_regular_and_staged_documents(self) -> None:
         layouts = (
             layout_text("A", max_width=200, left=12, top=12),
