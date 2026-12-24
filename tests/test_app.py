@@ -83,6 +83,20 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.app.start_document("")
         self.assertEqual(self.app.canvas.itemcget(self.app._hand_item, "state"), "hidden")
 
+    def test_code_border_appears_when_its_first_glyph_is_written(self) -> None:
+        self.app.start_document("[code]R[/code]")
+
+        self.assertEqual(self.app.canvas.find_withtag("code-border"), ())
+        self.app._draw_segment(0, 0, (0, 0), (1, 0), 0.25)
+
+        border_items = self.app.canvas.find_withtag("code-border")
+        self.assertEqual(len(border_items), 1)
+        self.assertEqual(self.app.canvas.itemcget(border_items[0], "fill"), "#000000")
+        self.assertEqual(float(self.app.canvas.itemcget(border_items[0], "width")), 1.0)
+
+        self.app.start_document("Plain text")
+        self.assertEqual(self.app.canvas.find_withtag("code-border"), ())
+
     def test_export_snapshots_settings_before_starting_worker(self) -> None:
         self.app._font_var.set("Handlee")
         self.app.start_document("A")

@@ -38,7 +38,7 @@ Settings, including the selected font, are loaded from `.settings` in the projec
 
 Use Markdown-style `*italic*` or `_italic_` and `**bold**` or `__bold__` in the editor; combined formatting such as `***bold italic***` is supported. Unmatched markers are written literally, and prefix a marker with a backslash (for example, `\*` or `\_`) to write it literally. The original notation is preserved when documents are saved.
 
-Wrap text in `[code]` and `[/code]` to render it in the bundled Myna Nerd Font in both the preview and exported video. Code spans preserve Markdown and video cue text literally, including spaces and tabs; an opening `[code]` without a matching `[/code]` applies to the end of the document.
+Wrap text in `[code]` and `[/code]` to render it in the bundled Myna Nerd Font inside a thin, rounded black outline in both the preview and exported video. Code spans preserve Markdown and all other directives literally, including video cues, spaces and tabs; an opening `[code]` without a matching `[/code]` applies to the end of the document.
 
 Use **File > Save** to save the input as a UTF-8 `.scrib` file; the first save asks for a filename and location. **File > Save As...** always asks for a new filename, and **File > Load...** opens an existing `.scrib` file in the text editor. Select **Write on board** to animate loaded text; canceling the editor leaves the current board unchanged.
 

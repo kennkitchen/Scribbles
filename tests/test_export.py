@@ -107,6 +107,36 @@ class AnimationExportTests(unittest.TestCase):
         self.assertNotEqual(regular_frames["code"][-1].tobytes(), regular_frames["plain"][-1].tobytes())
         self.assertNotEqual(staged_frames["code"][-1].tobytes(), staged_frames["plain"][-1].tobytes())
 
+    def test_code_borders_are_rendered_in_regular_and_staged_frames(self) -> None:
+        regular_layout = layout_text("[code]R[/code]", max_width=180, left=30, top=30)
+        regular_frames = list(
+            animation_frames(
+                regular_layout,
+                (240, 180),
+                show_hand=False,
+                zoom_out_at_end=False,
+            )
+        )
+        left, top, right, _bottom = regular_layout.code_regions[0].bounds
+        border_pixel = (round((left + right) / 2), round(top))
+        self.assertEqual(regular_frames[0].getpixel(border_pixel)[:3], (251, 252, 253))
+        self.assertEqual(regular_frames[-1].getpixel(border_pixel), (0, 0, 0))
+
+        staged_document = layout_document(
+            "[code]R[/code]\n[pan right]\n[code]B[/code]",
+            max_width=180,
+            left=30,
+            top=30,
+        )
+        staged_frames = list(
+            animation_frames(
+                staged_document,
+                (240, 180),
+                show_hand=False,
+            )
+        )
+        self.assertIn((0, 0, 0), staged_frames[-1].get_flattened_data())
+
     def test_stage_direction_pans_to_blank_space_and_finally_fits_all_blocks(self) -> None:
         document = layout_document("A\n[pan right]\nB", max_width=180, left=20, top=20)
         transparent_hand = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
@@ -664,6 +694,36 @@ class AnimationExportTests(unittest.TestCase):
         ]
         self.assertEqual(frame.width * 9, frame.height * 16)
         self.assertAlmostEqual((min(x for x, _ in ink) + max(x for x, _ in ink) + 1) / 2, frame.width / 2, delta=2)
+
+    def test_code_border_survives_mp4_encoding(self) -> None:
+        layout = layout_text("[code]R[/code]", max_width=180, left=30, top=30)
+        left, top, right, _bottom = layout.code_regions[0].bounds
+        border_pixel = (round((left + right) / 2), round(top))
+
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "code-border.mp4"
+            export_animation_mp4(
+                layout,
+                (240, 180),
+                destination,
+                fps=2,
+                show_hand=False,
+                zoom_out_at_end=False,
+            )
+
+            reader = imageio_ffmpeg.read_frames(str(destination))
+            try:
+                metadata = next(reader)
+                frame_data = None
+                for frame_data in reader:
+                    pass
+            finally:
+                reader.close()
+
+        self.assertIsNotNone(frame_data)
+        assert frame_data is not None
+        frame = Image.frombytes("RGB", metadata["size"], frame_data)
+        self.assertTrue(all(channel < 100 for channel in frame.getpixel(border_pixel)))
 
     def test_aspect_ratio_is_encoded_for_regular_and_staged_documents(self) -> None:
         layouts = (

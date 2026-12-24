@@ -6,10 +6,11 @@ import subprocess
 import tempfile
 
 import imageio_ffmpeg
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from .animation import ANIMATION_DELAY_MS, ANIMATION_STEPS_PER_SEGMENT, hand_bounce_offset
 from .layout import (
+    CODE_BORDER_RADIUS,
     DocumentLayout,
     Point,
     StageLayoutBlock,
@@ -135,6 +136,11 @@ def _plan_stage_placements(document: DocumentLayout, size: tuple[int, int]) -> t
                     origin[0] + glyph.x + right,
                     origin[1] + glyph.y + bottom,
                 )
+            )
+        for region in block.layout.code_regions:
+            left, top, right, bottom = region.bounds
+            occupied.append(
+                (origin[0] + left, origin[1] + top, origin[0] + right, origin[1] + bottom)
             )
 
         last_hand_y = block.layout.strokes[-1].points[-1][1]
@@ -264,6 +270,16 @@ def _staged_animation_frames(
                     placement.origin[1] + glyph.y + bottom,
                 )
             )
+        for region in placement.block.layout.code_regions:
+            left, top, right, bottom = region.bounds
+            all_bounds.append(
+                (
+                    placement.origin[0] + left,
+                    placement.origin[1] + top,
+                    placement.origin[0] + right,
+                    placement.origin[1] + bottom,
+                )
+            )
     bounds = (
         min(item[0] for item in all_bounds),
         min(item[1] for item in all_bounds),
@@ -381,8 +397,26 @@ def _staged_animation_frames(
         )
         camera_scale = 1.0 + (final_scale - 1.0) * zoom
         frame = Image.new("RGBA", (width, height), (*BOARD_COLOR, 255))
+        draw = ImageDraw.Draw(frame)
         for block_index, placement in enumerate(placements):
             ticks = block_ticks[block_index]
+            for region in placement.block.layout.code_regions:
+                if ticks <= region.start_glyph_index * steps:
+                    continue
+                left, top, right, bottom = region.bounds
+                screen_left, screen_top = frame_point(
+                    (placement.origin[0] + left, placement.origin[1] + top), camera, camera_scale, zoom
+                )
+                screen_right, screen_bottom = frame_point(
+                    (placement.origin[0] + right, placement.origin[1] + bottom), camera, camera_scale, zoom
+                )
+                bounds = tuple(round(value) for value in (screen_left, screen_top, screen_right, screen_bottom))
+                radius = min(
+                    round(CODE_BORDER_RADIUS * camera_scale),
+                    max(0, (bounds[2] - bounds[0]) // 2),
+                    max(0, (bounds[3] - bounds[1]) // 2),
+                )
+                draw.rounded_rectangle(bounds, radius=radius, outline=(0, 0, 0, 255), width=max(1, round(camera_scale)))
             for glyph_index, glyph in enumerate(placement.block.layout.glyphs):
                 progress = min(1.0, max(0.0, (ticks - glyph_index * steps) / steps))
                 if progress <= 0:
@@ -529,6 +563,23 @@ def animation_frames(
             camera_y = final_camera_y
 
         frame = Image.new("RGBA", (width, height), (*BOARD_COLOR, 255))
+        draw = ImageDraw.Draw(frame)
+        for region in layout.code_regions:
+            if revealed[region.start_glyph_index] <= 0:
+                continue
+            left, top, right, bottom = region.bounds
+            bounds = (
+                round(left),
+                round(top - camera_y),
+                round(right),
+                round(bottom - camera_y),
+            )
+            radius = min(
+                CODE_BORDER_RADIUS,
+                max(0, (bounds[2] - bounds[0]) // 2),
+                max(0, (bounds[3] - bounds[1]) // 2),
+            )
+            draw.rounded_rectangle(bounds, radius=radius, outline=(0, 0, 0, 255), width=1)
         for glyph, progress in zip(layout.glyphs, revealed):
             if progress <= 0:
                 continue

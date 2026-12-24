@@ -10,7 +10,7 @@ from PIL import ImageTk
 from .animation import StrokeAnimator
 from .export import VIDEO_ASPECT_RATIOS, export_animation_mp4
 from .fonts import FONT_NAMES
-from .layout import DocumentLayout, Point, TextLayout, layout_document
+from .layout import CODE_BORDER_RADIUS, DocumentLayout, Point, TextLayout, layout_document
 from .settings import AppSettings, SETTINGS_PATH, load_settings, save_settings
 from .style import (
     HAND_IMAGE,
@@ -24,6 +24,27 @@ from .style import (
 
 _BOARD_COLOR = "#fbfcfd"
 _WINDOW_TITLE = "Scribble — Marker Board Writer"
+
+
+def _rounded_rectangle_points(bounds: tuple[float, float, float, float]) -> tuple[float, ...]:
+    left, top, right, bottom = bounds
+    radius = min(CODE_BORDER_RADIUS, max(0.0, (right - left) / 2), max(0.0, (bottom - top) / 2))
+    corners = (
+        (right - radius, top + radius, -90, 0),
+        (right - radius, bottom - radius, 0, 90),
+        (left + radius, bottom - radius, 90, 180),
+        (left + radius, top + radius, 180, 270),
+    )
+    points = tuple(
+        (
+            center_x + radius * math.cos(math.radians(start + (end - start) * step / 4)),
+            center_y + radius * math.sin(math.radians(start + (end - start) * step / 4)),
+        )
+        for center_x, center_y, start, end in corners
+        for step in range(5)
+    )
+    points += (points[0],)
+    return tuple(coordinate for point in points for coordinate in point)
 
 
 class ScribbleApp:
@@ -80,6 +101,7 @@ class ScribbleApp:
         scrollbar.pack(side="right", fill="y")
 
         self._glyph_items: dict[int, int] = {}
+        self._code_region_items: dict[int, int] = {}
         self._tk_glyph_images: dict[int, ImageTk.PhotoImage] = {}
         self._current_layout: TextLayout | None = None
         self._current_document: DocumentLayout | None = None
@@ -353,6 +375,7 @@ class ScribbleApp:
         self.canvas.delete("all")
         self.canvas.yview_moveto(0)
         self._glyph_items.clear()
+        self._code_region_items.clear()
         self._tk_glyph_images.clear()
         self._current_layout = None
         self._current_document = None
@@ -399,6 +422,16 @@ class ScribbleApp:
     ) -> None:
         if self._current_layout is None:
             return
+
+        for region_index, region in enumerate(self._current_layout.code_regions):
+            if region.start_glyph_index == stroke_index and region_index not in self._code_region_items:
+                self._code_region_items[region_index] = self.canvas.create_line(
+                    *_rounded_rectangle_points(region.bounds),
+                    fill="#000000",
+                    width=1,
+                    joinstyle=tk.ROUND,
+                    tags=("code-border",),
+                )
 
         glyph = self._current_layout.glyphs[stroke_index]
         crop_width = max(1, math.ceil(glyph.image.width * progress))

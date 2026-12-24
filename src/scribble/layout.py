@@ -10,6 +10,8 @@ from .fonts import CODE_FONT_NAME, CODE_FONT_PATH, DEFAULT_FONT_NAME, FONT_PATHS
 
 Point = tuple[float, float]
 _INK_COLOR = (38, 59, 74, 255)
+CODE_BORDER_PADDING = 8
+CODE_BORDER_RADIUS = 6
 
 
 @dataclass(frozen=True)
@@ -25,6 +27,13 @@ class Glyph:
     image: Image.Image
     bold: bool = False
     italic: bool = False
+    code_span: int | None = None
+
+
+@dataclass(frozen=True)
+class CodeRegion:
+    bounds: tuple[float, float, float, float]
+    start_glyph_index: int
 
 
 @dataclass(frozen=True)
@@ -34,6 +43,7 @@ class _InlineToken:
     marker: bool = False
     alignment: str = "left"
     code: bool = False
+    code_span: int | None = None
 
 
 @dataclass(frozen=True)
@@ -44,6 +54,7 @@ class _StyledCharacter:
     italic: bool
     alignment: str
     code: bool = False
+    code_span: int | None = None
 
 
 @dataclass(frozen=True)
@@ -56,6 +67,7 @@ class TextLayout:
     glyph_alignments: tuple[str, ...] = ()
     glyph_lines: tuple[int, ...] = ()
     left_margin: float = 48
+    code_regions: tuple[CodeRegion, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -177,6 +189,8 @@ def _parse_inline_markdown(text: str, initial_alignment: str = "left") -> tuple[
     alignment_break_pending = False
     alignment_line_pending = False
     in_code = False
+    code_span: int | None = None
+    next_code_span = 0
 
     def delimiter_only_line(cue: re.Match[str]) -> tuple[int, int, bool]:
         line_start = text.rfind("\n", 0, cue.start()) + 1
@@ -192,6 +206,8 @@ def _parse_inline_markdown(text: str, initial_alignment: str = "left") -> tuple[
             is_closing = bool(code_cue.group(1))
             if not is_closing and not in_code:
                 in_code = True
+                code_span = next_code_span
+                next_code_span += 1
                 _line_start, line_end, only_delimiter = delimiter_only_line(code_cue)
                 if only_delimiter:
                     index = line_end + (line_end < len(text))
@@ -211,6 +227,7 @@ def _parse_inline_markdown(text: str, initial_alignment: str = "left") -> tuple[
                     ):
                         tokens.pop()
                 in_code = False
+                code_span = None
             else:
                 for marker_offset, character in enumerate(code_cue.group()):
                     tokens.append(
@@ -219,6 +236,7 @@ def _parse_inline_markdown(text: str, initial_alignment: str = "left") -> tuple[
                             index + marker_offset,
                             alignment=alignment,
                             code=in_code,
+                            code_span=code_span,
                         )
                     )
                     if character == "\n":
@@ -231,7 +249,7 @@ def _parse_inline_markdown(text: str, initial_alignment: str = "left") -> tuple[
             continue
         if in_code:
             character = text[index]
-            tokens.append(_InlineToken(character, index, alignment=alignment, code=True))
+            tokens.append(_InlineToken(character, index, alignment=alignment, code=True, code_span=code_span))
             if character == "\n":
                 line_has_text = False
                 alignment_break_pending = False
@@ -324,6 +342,7 @@ def _parse_inline_markdown(text: str, initial_alignment: str = "left") -> tuple[
                             not token.code and any(len(marker) in (1, 3) for marker in active_markers),
                             token.alignment,
                             token.code,
+                            token.code_span,
                         )
                     )
             continue
@@ -335,6 +354,7 @@ def _parse_inline_markdown(text: str, initial_alignment: str = "left") -> tuple[
                 not token.code and any(len(marker) in (1, 3) for marker in active_markers),
                 token.alignment,
                 token.code,
+                token.code_span,
             )
         )
     return tuple(characters)
@@ -461,7 +481,8 @@ def parse_stage_directions(text: str) -> tuple[StageText, ...]:
 
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     for line in normalized.split("\n"):
-        cue = _STAGE_CUE.match(line) if not in_code else None
+        line_starts_in_code = in_code
+        cue = _STAGE_CUE.match(line) if not line_starts_in_code else None
         if cue is not None:
             finish_block()
             direction = cue.group(1).lower()
@@ -517,6 +538,7 @@ def realign_text_layout(layout: TextLayout, viewport_width: float) -> TextLayout
 
     glyphs = list(layout.glyphs)
     strokes = list(layout.strokes)
+    glyph_shifts = [0.0] * len(glyphs)
     for indices in line_indices.values():
         alignment = layout.glyph_alignments[indices[0]]
         if alignment == "left":
@@ -530,11 +552,27 @@ def realign_text_layout(layout: TextLayout, viewport_width: float) -> TextLayout
         for index in indices:
             glyph = glyphs[index]
             glyphs[index] = replace(glyph, x=glyph.x + shift)
+            glyph_shifts[index] = shift
             stroke = strokes[index]
             strokes[index] = Stroke(tuple((x + shift, y) for x, y in stroke.points))
 
-    width = max(glyph.x + glyph.image.width for glyph in glyphs)
-    return replace(layout, strokes=tuple(strokes), glyphs=tuple(glyphs), width=width)
+    code_regions = tuple(
+        replace(
+            region,
+            bounds=(
+                region.bounds[0] + glyph_shifts[region.start_glyph_index],
+                region.bounds[1],
+                region.bounds[2] + glyph_shifts[region.start_glyph_index],
+                region.bounds[3],
+            ),
+        )
+        for region in layout.code_regions
+    )
+    width = max(
+        max(glyph.x + glyph.image.width for glyph in glyphs),
+        max((region.bounds[2] for region in code_regions), default=0),
+    )
+    return replace(layout, strokes=tuple(strokes), glyphs=tuple(glyphs), width=width, code_regions=code_regions)
 
 
 def realign_document_layout(document: DocumentLayout, viewport_width: float) -> DocumentLayout:
@@ -604,6 +642,7 @@ def layout_text(
                     glyph.image,
                     glyph.bold,
                     glyph.italic,
+                    glyph.code_span,
                 )
                 stroke = strokes[glyph_index]
                 strokes[glyph_index] = Stroke(tuple((x + shift, y) for x, y in stroke.points))
@@ -645,7 +684,7 @@ def layout_text(
         )
         glyph_x = x + offset_x
         glyph_y = y + ascent - font_ascent + offset_y
-        glyph = Glyph(character.character, glyph_x, glyph_y, image, character.bold, character.italic)
+        glyph = Glyph(character.character, glyph_x, glyph_y, image, character.bold, character.italic, character.code_span)
         glyphs.append(glyph)
         glyph_alignments.append(character.alignment)
         glyph_lines.append(line_index)
@@ -724,6 +763,24 @@ def layout_text(
             new_line()
 
     align_current_line()
+    code_glyph_indices: dict[int, list[int]] = {}
+    for glyph_index, glyph in enumerate(glyphs):
+        if glyph.code_span is not None:
+            code_glyph_indices.setdefault(glyph.code_span, []).append(glyph_index)
+    code_regions = tuple(
+        CodeRegion(
+            (
+                min(glyphs[index].x for index in indices) - CODE_BORDER_PADDING,
+                min(glyphs[index].y for index in indices) - CODE_BORDER_PADDING,
+                max(glyphs[index].x + glyphs[index].image.width for index in indices) + CODE_BORDER_PADDING,
+                max(glyphs[index].y + glyphs[index].image.height for index in indices) + CODE_BORDER_PADDING,
+            ),
+            indices[0],
+        )
+        for indices in code_glyph_indices.values()
+    )
+    widest = max(widest, max((region.bounds[2] for region in code_regions), default=widest))
+    tallest = max(tallest, max((region.bounds[3] for region in code_regions), default=tallest))
     return TextLayout(
         tuple(strokes),
         tuple(glyphs),
@@ -733,4 +790,5 @@ def layout_text(
         tuple(glyph_alignments),
         tuple(glyph_lines),
         left,
+        code_regions,
     )

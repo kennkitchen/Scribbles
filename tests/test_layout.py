@@ -1,7 +1,14 @@
 import unittest
 
 from scribble.fonts import CODE_FONT_NAME, CODE_FONT_PATH, FONT_NAMES, FONT_PATHS
-from scribble.layout import _font, layout_document, layout_text, parse_stage_directions, realign_text_layout
+from scribble.layout import (
+    CODE_BORDER_PADDING,
+    _font,
+    layout_document,
+    layout_text,
+    parse_stage_directions,
+    realign_text_layout,
+)
 
 
 class TextLayoutTests(unittest.TestCase):
@@ -76,6 +83,40 @@ class TextLayoutTests(unittest.TestCase):
         self.assertGreater(layout.glyphs[0].x, 0)
         self.assertGreater(layout.glyphs[1].y, layout.glyphs[0].y)
 
+    def test_code_regions_cover_inline_multiline_wrapped_and_adjacent_spans(self) -> None:
+        layout = layout_text("A[code]one two\nthree[/code]Z", max_width=130, left=10, top=5)
+        code_indices = [index for index, glyph in enumerate(layout.glyphs) if glyph.code_span is not None]
+        region = layout.code_regions[0]
+
+        self.assertEqual(len(layout.code_regions), 1)
+        self.assertEqual(region.start_glyph_index, code_indices[0])
+        self.assertGreater(region.bounds[2] - region.bounds[0], 50)
+        self.assertGreater(region.bounds[3] - region.bounds[1], 40)
+        self.assertTrue(
+            all(
+                region.bounds[0] <= layout.glyphs[index].x
+                and region.bounds[1] <= layout.glyphs[index].y
+                and region.bounds[2] >= layout.glyphs[index].x + layout.glyphs[index].image.width
+                and region.bounds[3] >= layout.glyphs[index].y + layout.glyphs[index].image.height
+                for index in code_indices
+            )
+        )
+        self.assertEqual(region.bounds[0], min(layout.glyphs[index].x for index in code_indices) - CODE_BORDER_PADDING)
+
+        adjacent = layout_text("[code]A[/code][code]B[/code]", max_width=300, left=0, top=0)
+        self.assertEqual(len(adjacent.code_regions), 2)
+        self.assertEqual([item.start_glyph_index for item in adjacent.code_regions], [0, 1])
+
+    def test_code_regions_follow_export_realignment_without_mutating_preview_layout(self) -> None:
+        layout = layout_text("[center]A[code]B[/code]", max_width=300, left=0, top=0)
+        original_bounds = layout.code_regions[0].bounds
+        aligned = realign_text_layout(layout, 600)
+
+        shift = aligned.glyphs[1].x - layout.glyphs[1].x
+        self.assertAlmostEqual(aligned.code_regions[0].bounds[0] - original_bounds[0], shift)
+        self.assertAlmostEqual(aligned.code_regions[0].bounds[2] - original_bounds[2], shift)
+        self.assertEqual(layout.code_regions[0].bounds, original_bounds)
+
     def test_video_cues_inside_code_are_literal_and_do_not_create_pauses_or_stages(self) -> None:
         source = "[code]\n[pan right]\n[pause 2]\n[center]\n**x**\n[/code]\n[pan left] B[pause]"
         document = layout_document(source, max_width=600, left=0, top=0)
@@ -90,6 +131,14 @@ class TextLayoutTests(unittest.TestCase):
         self.assertEqual(
             [glyph.image.tobytes() for glyph in document.preview.glyphs],
             [glyph.image.tobytes() for block in document.blocks for glyph in block.layout.glyphs],
+        )
+
+    def test_stage_cue_on_code_closing_line_remains_literal(self) -> None:
+        blocks = parse_stage_directions("[code]\n[pan right][/code]\n[pan left] B")
+
+        self.assertEqual(
+            [(block.direction, block.text) for block in blocks],
+            [(None, "[code]\n[pan right][/code]"), ("left", "B")],
         )
 
     def test_unsupported_font_is_rejected(self) -> None:
