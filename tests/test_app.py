@@ -307,6 +307,76 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.assertIsNone(self.app._editor_text)
         self.assertIsNotNone(self.app._current_document)
 
+    def test_edit_reopens_and_reuses_the_last_submitted_typed_text(self) -> None:
+        source_text = "[center] **Typed text**\n[pause 2]"
+        self.assertEqual(self.app._file_menu.entrycget(1, "label"), "Edit")
+        self.app.new_document()
+        assert self.app._editor_dialog is not None
+        assert self.app._editor_text is not None
+        self.app._editor_text.insert("1.0", source_text)
+        self.app._submit_document(self.app._editor_dialog, self.app._editor_text)
+
+        self.app._file_menu.invoke(1)
+
+        self.assertEqual(self._editor_value(), source_text)
+        self.assertIsNone(self.app._editor_path)
+        first_dialog = self.app._editor_dialog
+        assert first_dialog is not None
+        assert self.app._editor_text is not None
+        self.app._editor_text.insert("end-1c", " updated")
+        updated_text = source_text + " updated"
+        self.app._submit_document(first_dialog, self.app._editor_text)
+
+        self.app.edit_document()
+
+        self.assertEqual(self._editor_value(), updated_text)
+        self.assertEqual(self.app._source_text, updated_text)
+
+    def test_edit_reopens_loaded_document_and_preserves_path_for_save(self) -> None:
+        source = Path(self.temp_dir.name) / "loaded.scrib"
+        original = "[right] **Loaded text**\n[pause 2]"
+        source.write_bytes(original.encode("utf-8"))
+        with patch("scribble.app.filedialog.askopenfilename", return_value=str(source)):
+            self.app.load_document()
+
+        assert self.app._editor_dialog is not None
+        assert self.app._editor_text is not None
+        self.app._submit_document(self.app._editor_dialog, self.app._editor_text)
+        self.app.edit_document()
+
+        self.assertEqual(self._editor_value(), original)
+        self.assertEqual(self.app._editor_path, source)
+        assert self.app._editor_text is not None
+        self.app._editor_text.insert("end-1c", " updated")
+        self.app.save_document()
+
+        self.assertEqual(source.read_bytes(), (original + " updated").encode("utf-8"))
+        self.assertEqual(self.app._document_path, source)
+
+    def test_edit_opens_blank_without_prior_document_and_preserves_open_draft(self) -> None:
+        self.app.edit_document()
+        self.assertEqual(self._editor_value(), "")
+
+        dialog = self.app._editor_dialog
+        text_widget = self.app._editor_text
+        assert dialog is not None
+        assert text_widget is not None
+        text_widget.insert("1.0", "unsaved draft")
+        self.app.edit_document()
+
+        self.assertIs(self.app._editor_dialog, dialog)
+        self.assertIs(self.app._editor_text, text_widget)
+        self.assertEqual(self._editor_value(), "unsaved draft")
+
+    def test_canceling_reopened_editor_keeps_current_board(self) -> None:
+        self.app._source_text = "Existing source"
+        self.app.start_document("Existing source")
+        current_layout = self.app._current_layout
+        self.app.edit_document()
+        self.app._close_document_editor()
+
+        self.assertIs(self.app._current_layout, current_layout)
+
     def test_save_as_always_prompts_even_when_a_path_is_associated(self) -> None:
         first_path = Path(self.temp_dir.name) / "first.scrib"
         second_path = Path(self.temp_dir.name) / "second.scrib"

@@ -40,7 +40,7 @@ Use Markdown-style `*italic*` or `_italic_` and `**bold**` or `__bold__` in the 
 
 Wrap text in `[code]` and `[/code]` to render it in the bundled Myna Nerd Font inside a thin, rounded black outline in both the preview and exported video. Code spans preserve Markdown and all other directives literally, including video cues, spaces and tabs; an opening `[code]` without a matching `[/code]` applies to the end of the document.
 
-Use **File > Save** to save the input as a UTF-8 `.scrib` file; the first save asks for a filename and location. **File > Save As...** always asks for a new filename, and **File > Load...** opens an existing `.scrib` file in the text editor. Select **Write on board** to animate loaded text; canceling the editor leaves the current board unchanged.
+Use **File > Save** to save the input as a UTF-8 `.scrib` file; the first save asks for a filename and location. **File > Save As...** always asks for a new filename, and **File > Load...** opens an existing `.scrib` file in the text editor. After writing text on the board, choose **File > Edit** to reopen the last submitted source; canceling the editor leaves the current board unchanged. If the editor is already open, **Edit** raises it without replacing the current draft. Select **Write on board** to animate loaded text.
 
 Choose **File > Export as MP4...** to save a replay of the writing, including the marker movement, as an H.264 MPEG-4 video. Export replays the complete document from the beginning and follows long text vertically. Starting another document cancels the current on-screen animation. Blank documents leave the board clear and cannot be exported.
 

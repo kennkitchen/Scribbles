@@ -135,6 +135,7 @@ class ScribbleApp:
         menu_bar = tk.Menu(self.root)
         self._file_menu = tk.Menu(menu_bar, tearoff=False)
         self._file_menu.add_command(label="New", accelerator="Ctrl+N", command=self.new_document)
+        self._file_menu.add_command(label="Edit", command=self.edit_document)
         self._file_menu.add_command(label="Load...", accelerator="Ctrl+O", command=self.load_document)
         self._file_menu.add_command(label="Save", accelerator="Ctrl+S", command=self.save_document)
         self._file_menu.add_command(label="Save As...", accelerator="Ctrl+Shift+S", command=self.save_as_document)
@@ -238,6 +239,17 @@ class ScribbleApp:
 
     def new_document(self) -> None:
         self._show_document_editor("", None, "New document")
+
+    def edit_document(self) -> None:
+        dialog = self._editor_dialog
+        if self._editor_text is not None and dialog is not None and dialog.winfo_exists():
+            dialog.deiconify()
+            dialog.lift()
+            self._editor_text.focus_set()
+            return
+
+        title = f"Edit {self._document_path.name}" if self._document_path is not None else "Edit document"
+        self._show_document_editor(self._source_text, self._document_path, title)
 
     def _show_document_editor(self, text: str, path: Path | None, title: str) -> None:
         dialog = self._editor_dialog
