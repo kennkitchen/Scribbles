@@ -1,6 +1,6 @@
 import unittest
 
-from scribble.fonts import CODE_FONT_NAME, CODE_FONT_PATH, FONT_NAMES, FONT_PATHS
+from scribble.fonts import CODE_FONT_NAME, CODE_FONT_PATH, FONT_DIR, FONT_NAMES, FONT_PATHS
 from scribble.layout import (
     CODE_BORDER_PADDING,
     _font,
@@ -19,6 +19,8 @@ class TextLayoutTests(unittest.TestCase):
         }
 
         self.assertEqual(len(FONT_NAMES), 6)
+        self.assertEqual(FONT_DIR.name, "fonts")
+        self.assertTrue(all(path.parent == FONT_DIR for path in FONT_PATHS.values()))
         self.assertTrue(all(path.is_file() for path in FONT_PATHS.values()))
         self.assertEqual(len({layout.glyphs[0].image.tobytes() for layout in layouts.values()}), len(FONT_NAMES))
 
@@ -33,6 +35,7 @@ class TextLayoutTests(unittest.TestCase):
 
     def test_code_font_is_packaged_separately_and_selected_only_inside_code_spans(self) -> None:
         self.assertTrue(CODE_FONT_PATH.is_file())
+        self.assertEqual(CODE_FONT_PATH.parent, FONT_DIR)
         self.assertNotIn(CODE_FONT_NAME, FONT_NAMES)
 
         layout = layout_text("A[code]W[/code]B", max_width=500, font_name="Handlee", left=0, top=0)

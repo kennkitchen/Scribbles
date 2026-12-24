@@ -8,11 +8,25 @@ import imageio_ffmpeg
 from PIL import Image
 
 from scribble.animation import ANIMATION_DELAY_MS, ANIMATION_STEPS_PER_SEGMENT
-from scribble.export import VIDEO_ASPECT_RATIOS, _plan_stage_placements, animation_frames, export_animation_mp4
+from scribble.export import (
+    VIDEO_ASPECT_RATIOS,
+    _load_hand_image,
+    _plan_stage_placements,
+    animation_frames,
+    export_animation_mp4,
+)
 from scribble.layout import layout_document, layout_text
+from scribble.style import HAND_IMAGE
 
 
 class AnimationExportTests(unittest.TestCase):
+    def test_hand_image_is_loaded_from_the_assets_directory(self) -> None:
+        self.assertEqual(HAND_IMAGE.parent.name, "assets")
+        self.assertTrue(HAND_IMAGE.is_file())
+        hand = _load_hand_image()
+        self.assertGreater(hand.width, 0)
+        self.assertGreater(hand.height, 0)
+
     def test_alignment_is_visible_in_regular_and_staged_export_frames(self) -> None:
         regular_frames = {
             alignment: list(
