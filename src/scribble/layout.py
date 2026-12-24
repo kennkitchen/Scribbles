@@ -5,7 +5,7 @@ import re
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .fonts import DEFAULT_FONT_NAME, FONT_PATHS
+from .fonts import CODE_FONT_NAME, CODE_FONT_PATH, DEFAULT_FONT_NAME, FONT_PATHS
 
 
 Point = tuple[float, float]
@@ -33,6 +33,7 @@ class _InlineToken:
     source_index: int
     marker: bool = False
     alignment: str = "left"
+    code: bool = False
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,7 @@ class _StyledCharacter:
     bold: bool
     italic: bool
     alignment: str
+    code: bool = False
 
 
 @dataclass(frozen=True)
@@ -96,7 +98,11 @@ class DocumentLayout:
 @lru_cache(maxsize=24)
 def _font(font_name: str, size: int) -> ImageFont.FreeTypeFont:
     try:
-        font_path = FONT_PATHS[font_name]
+        font_path = (
+            CODE_FONT_PATH
+            if font_name == CODE_FONT_NAME
+            else FONT_PATHS[font_name]
+        )
     except KeyError as error:
         raise ValueError(f"Unsupported font: {font_name}") from error
     return ImageFont.truetype(str(font_path), size)
@@ -159,6 +165,7 @@ def _render_glyph(
     return image, advance, -left_pad, -vertical_pad
 
 
+_CODE_CUE = re.compile(r"\[(/?)code\]", re.IGNORECASE)
 _ALIGNMENT_CUE = re.compile(r"\[(left|center|right)\]", re.IGNORECASE)
 
 
@@ -169,7 +176,70 @@ def _parse_inline_markdown(text: str, initial_alignment: str = "left") -> tuple[
     line_has_text = False
     alignment_break_pending = False
     alignment_line_pending = False
+    in_code = False
+
+    def delimiter_only_line(cue: re.Match[str]) -> tuple[int, int, bool]:
+        line_start = text.rfind("\n", 0, cue.start()) + 1
+        line_end = text.find("\n", cue.end())
+        if line_end < 0:
+            line_end = len(text)
+        only_delimiter = not text[line_start:cue.start()].strip() and not text[cue.end():line_end].strip()
+        return line_start, line_end, only_delimiter
+
     while index < len(text):
+        code_cue = _CODE_CUE.match(text, index)
+        if code_cue is not None:
+            is_closing = bool(code_cue.group(1))
+            if not is_closing and not in_code:
+                in_code = True
+                _line_start, line_end, only_delimiter = delimiter_only_line(code_cue)
+                if only_delimiter:
+                    index = line_end + (line_end < len(text))
+                    continue
+            elif is_closing and in_code:
+                line_start, _line_end, only_delimiter = delimiter_only_line(code_cue)
+                if only_delimiter:
+                    while tokens and tokens[-1].source_index >= line_start and tokens[-1].code and tokens[-1].value.isspace():
+                        tokens.pop()
+                    newline_index = line_start - 1
+                    if (
+                        newline_index >= 0
+                        and tokens
+                        and tokens[-1].source_index == newline_index
+                        and tokens[-1].value == "\n"
+                        and tokens[-1].code
+                    ):
+                        tokens.pop()
+                in_code = False
+            else:
+                for marker_offset, character in enumerate(code_cue.group()):
+                    tokens.append(
+                        _InlineToken(
+                            character,
+                            index + marker_offset,
+                            alignment=alignment,
+                            code=in_code,
+                        )
+                    )
+                    if character == "\n":
+                        line_has_text = False
+                        alignment_break_pending = False
+                    elif not character.isspace():
+                        line_has_text = True
+                        alignment_line_pending = False
+            index = code_cue.end()
+            continue
+        if in_code:
+            character = text[index]
+            tokens.append(_InlineToken(character, index, alignment=alignment, code=True))
+            if character == "\n":
+                line_has_text = False
+                alignment_break_pending = False
+            elif not character.isspace():
+                line_has_text = True
+                alignment_line_pending = False
+            index += 1
+            continue
         alignment_cue = _ALIGNMENT_CUE.match(text, index)
         if alignment_cue is not None:
             alignment = alignment_cue.group(1).lower()
@@ -250,9 +320,10 @@ def _parse_inline_markdown(text: str, initial_alignment: str = "left") -> tuple[
                         _StyledCharacter(
                             character,
                             token.source_index + marker_offset,
-                            any(len(marker) in (2, 3) for marker in active_markers),
-                            any(len(marker) in (1, 3) for marker in active_markers),
+                            not token.code and any(len(marker) in (2, 3) for marker in active_markers),
+                            not token.code and any(len(marker) in (1, 3) for marker in active_markers),
                             token.alignment,
+                            token.code,
                         )
                     )
             continue
@@ -260,12 +331,34 @@ def _parse_inline_markdown(text: str, initial_alignment: str = "left") -> tuple[
             _StyledCharacter(
                 token.value,
                 token.source_index,
-                any(len(marker) in (2, 3) for marker in active_markers),
-                any(len(marker) in (1, 3) for marker in active_markers),
+                not token.code and any(len(marker) in (2, 3) for marker in active_markers),
+                not token.code and any(len(marker) in (1, 3) for marker in active_markers),
                 token.alignment,
+                token.code,
             )
         )
     return tuple(characters)
+
+
+def _code_character_mask(text: str, in_code: bool) -> tuple[tuple[bool, ...], bool]:
+    mask = [False] * len(text)
+    index = 0
+    while index < len(text):
+        code_cue = _CODE_CUE.match(text, index)
+        if code_cue is not None:
+            cue_end = code_cue.end()
+            is_closing = bool(code_cue.group(1))
+            if not is_closing and in_code:
+                mask[index:cue_end] = [True] * (cue_end - index)
+            elif is_closing and in_code:
+                in_code = False
+            elif not is_closing:
+                in_code = True
+            index = cue_end
+            continue
+        mask[index] = in_code
+        index += 1
+    return tuple(mask), in_code
 
 
 _STAGE_CUE = re.compile(r"^\s*\[pan\s+(up|down|left|right)\]\s*(.*)$", re.IGNORECASE)
@@ -281,15 +374,27 @@ def parse_stage_directions(text: str) -> tuple[StageText, ...]:
     line_started = False
     alignment = "left"
     block_alignment = "left"
+    in_code = False
 
     def append_text(value: str) -> None:
         parts.append(value)
 
     def process_line(line: str, *, is_direction_line: bool = False) -> None:
-        nonlocal alignment, line_started
+        nonlocal alignment, line_started, in_code
+        code_mask, in_code = _code_character_mask(line, in_code)
+        pause_cues = [
+            cue
+            for cue in _PAUSE_CUE.finditer(line)
+            if not any(code_mask[cue.start():cue.end()])
+        ]
+        alignment_cues = [
+            cue
+            for cue in _ALIGNMENT_CUE.finditer(line)
+            if not any(code_mask[cue.start():cue.end()])
+        ]
         tokens: list[tuple[str, int | None]] = []
         cursor = 0
-        for cue in _PAUSE_CUE.finditer(line):
+        for cue in pause_cues:
             tokens.append((line[cursor:cue.start()], None))
             seconds = int(cue.group(1)) if cue.group(1) is not None else 1
             tokens.append((cue.group(0), seconds if seconds > 0 else None))
@@ -298,9 +403,15 @@ def parse_stage_directions(text: str) -> tuple[StageText, ...]:
         has_pause = any(seconds is not None for _, seconds in tokens)
         line_text = "".join(value for value, seconds in tokens if seconds is None)
         pause_only = has_pause and not line_text.strip()
-        for cue in _ALIGNMENT_CUE.finditer(line_text):
+        for cue in alignment_cues:
             alignment = cue.group(1).lower()
-        alignment_only = bool(_ALIGNMENT_CUE.search(line_text)) and not _ALIGNMENT_CUE.sub("", line_text).strip()
+        removed_spans = tuple((cue.start(), cue.end()) for cue in pause_cues if cue.group(1) is None or int(cue.group(1)) > 0)
+        removed_spans += tuple((cue.start(), cue.end()) for cue in alignment_cues)
+        alignment_only = bool(alignment_cues) and not "".join(
+            character
+            for character_index, character in enumerate(line)
+            if not any(start <= character_index < end for start, end in removed_spans)
+        ).strip()
 
         if alignment_only:
             for value, seconds in tokens:
@@ -350,7 +461,7 @@ def parse_stage_directions(text: str) -> tuple[StageText, ...]:
 
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     for line in normalized.split("\n"):
-        cue = _STAGE_CUE.match(line)
+        cue = _STAGE_CUE.match(line) if not in_code else None
         if cue is not None:
             finish_block()
             direction = cue.group(1).lower()
@@ -450,7 +561,9 @@ def layout_text(
         return TextLayout((), (), left, top, 0, left_margin=left)
 
     font = _font(font_name, font_size)
-    ascent, descent = font.getmetrics()
+    code_font = _font(CODE_FONT_NAME, font_size)
+    ascent = max(font.getmetrics()[0], code_font.getmetrics()[0])
+    descent = max(font.getmetrics()[1], code_font.getmetrics()[1])
     line_height = ascent + descent
     line_advance = line_height + line_gap
     line_limit = left + max(1, max_width)
@@ -506,11 +619,14 @@ def layout_text(
         line_count += 1
         line_index += 1
 
+    def character_font(character: _StyledCharacter) -> ImageFont.FreeTypeFont:
+        return code_font if character.code else font
+
     def word_width(word: list[_StyledCharacter]) -> float:
         return sum(
             _glyph_metrics(
                 character.character,
-                font,
+                character_font(character),
                 bold=character.bold,
                 italic=character.italic,
             )[0]
@@ -519,31 +635,35 @@ def layout_text(
 
     def draw_character(character: _StyledCharacter) -> None:
         nonlocal x, widest, tallest
+        active_font = character_font(character)
+        font_ascent = active_font.getmetrics()[0]
         image, advance, offset_x, offset_y = _render_glyph(
             character.character,
-            font,
+            active_font,
             bold=character.bold,
             italic=character.italic,
         )
         glyph_x = x + offset_x
-        glyph_y = y + offset_y
+        glyph_y = y + ascent - font_ascent + offset_y
         glyph = Glyph(character.character, glyph_x, glyph_y, image, character.bold, character.italic)
         glyphs.append(glyph)
         glyph_alignments.append(character.alignment)
         glyph_lines.append(line_index)
-        baseline = glyph_y + ascent + max(1, round(font.size / 36)) if character.bold else glyph_y + ascent
+        baseline = glyph_y + font_ascent + max(1, round(active_font.size / 36)) if character.bold else glyph_y + font_ascent
         strokes.append(Stroke(((glyph_x, baseline), (glyph_x + image.width, baseline))))
         widest = max(widest, glyph_x + image.width)
         tallest = max(tallest, glyph_y + image.height)
         x += advance + character_gap
 
-    paragraphs: list[list[list[_StyledCharacter]]] = [[]]
+    paragraphs: list[list[tuple[list[_StyledCharacter], tuple[_StyledCharacter | None, ...]]]] = [[]]
     word: list[_StyledCharacter] = []
+    pending_gap: list[_StyledCharacter | None] = []
 
     def finish_word() -> None:
         if word:
-            paragraphs[-1].append(word.copy())
+            paragraphs[-1].append((word.copy(), tuple(pending_gap)))
             word.clear()
+            pending_gap.clear()
 
     for character in _parse_inline_markdown(
         text.replace("\r\n", "\n").replace("\r", "\n"),
@@ -551,25 +671,48 @@ def layout_text(
     ):
         if character.character == "\n":
             finish_word()
+            pending_gap.clear()
             paragraphs.append([])
         elif character.character.isspace():
             finish_word()
+            if character.code and character.character in " \t":
+                pending_gap.append(character)
+            elif character.code:
+                pending_gap.append(replace(character, character=" "))
+            elif not pending_gap or pending_gap[-1] is not None:
+                pending_gap.append(None)
         else:
             word.append(character)
     finish_word()
 
+    def gap_width(gap: tuple[_StyledCharacter | None, ...], position: float) -> float:
+        width = 0.0
+        for spacing in gap:
+            if spacing is None:
+                if position + width > left:
+                    width += word_gap
+            elif spacing.character == "\t":
+                cell_width = code_font.getlength(" ") + character_gap
+                tab_width = 4 * cell_width
+                column = (position + width - left) / cell_width
+                width += (math.floor(column / 4) + 1) * tab_width - column * cell_width
+            else:
+                width += code_font.getlength(" ") + character_gap
+        return width
+
     for paragraph_index, paragraph in enumerate(paragraphs):
-        for word_index, paragraph_word in enumerate(paragraph):
+        for paragraph_word, gap in paragraph:
             measured_width = word_width(paragraph_word)
-            if x > left and x + word_gap + measured_width > line_limit:
+            spacing = gap_width(gap, x)
+            if x > left and x + spacing + measured_width > line_limit:
                 new_line()
-            elif x > left and word_index > 0:
-                x += word_gap
+                spacing = 0 if all(item is None for item in gap) else gap_width(gap, x)
+            x += spacing
 
             for character in paragraph_word:
                 advance = _glyph_metrics(
                     character.character,
-                    font,
+                    character_font(character),
                     bold=character.bold,
                     italic=character.italic,
                 )[0]

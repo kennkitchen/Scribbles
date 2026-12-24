@@ -12,3 +12,5 @@ FONT_FILES = {
 FONT_NAMES = tuple(FONT_FILES)
 DEFAULT_FONT_NAME = FONT_NAMES[0]
 FONT_PATHS = {name: Path(__file__).with_name(filename) for name, filename in FONT_FILES.items()}
+CODE_FONT_NAME = "Myna Nerd Font"
+CODE_FONT_PATH = Path(__file__).with_name("MynaNerdFont-Regular.otf")

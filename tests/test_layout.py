@@ -1,7 +1,7 @@
 import unittest
 
-from scribble.fonts import FONT_NAMES, FONT_PATHS
-from scribble.layout import layout_document, layout_text, parse_stage_directions, realign_text_layout
+from scribble.fonts import CODE_FONT_NAME, CODE_FONT_PATH, FONT_NAMES, FONT_PATHS
+from scribble.layout import _font, layout_document, layout_text, parse_stage_directions, realign_text_layout
 
 
 class TextLayoutTests(unittest.TestCase):
@@ -22,6 +22,74 @@ class TextLayoutTests(unittest.TestCase):
             [glyph.image.tobytes() for glyph in document.preview.glyphs],
             [glyph.image.tobytes() for glyph in document.blocks[0].layout.glyphs]
             + [glyph.image.tobytes() for glyph in document.blocks[1].layout.glyphs],
+        )
+
+    def test_code_font_is_packaged_separately_and_selected_only_inside_code_spans(self) -> None:
+        self.assertTrue(CODE_FONT_PATH.is_file())
+        self.assertNotIn(CODE_FONT_NAME, FONT_NAMES)
+
+        layout = layout_text("A[code]W[/code]B", max_width=500, font_name="Handlee", left=0, top=0)
+        regular = layout_text("AB", max_width=500, font_name="Handlee", left=0, top=0)
+        code = layout_text("W", max_width=500, font_name=CODE_FONT_NAME, left=0, top=0)
+
+        self.assertEqual("".join(glyph.character for glyph in layout.glyphs), "AWB")
+        self.assertEqual(layout.glyphs[0].image.tobytes(), regular.glyphs[0].image.tobytes())
+        self.assertEqual(layout.glyphs[1].image.tobytes(), code.glyphs[0].image.tobytes())
+        self.assertEqual(layout.glyphs[2].image.tobytes(), regular.glyphs[1].image.tobytes())
+        self.assertEqual(layout.strokes[0].points[0][1], layout.strokes[1].points[0][1])
+        self.assertEqual(layout.strokes[1].points[0][1], layout.strokes[2].points[0][1])
+
+        emphasized = layout_text("**[code]W[/code]**", max_width=500, left=0, top=0)
+        self.assertFalse(emphasized.glyphs[0].bold)
+        self.assertFalse(emphasized.glyphs[0].italic)
+
+    def test_code_spans_preserve_markdown_directives_and_code_spacing(self) -> None:
+        layout = layout_text("[code]  A\tB **x** [center][/code]Z", max_width=600, left=0, top=0)
+        code_font = layout_text("A", max_width=100, font_name=CODE_FONT_NAME, font_size=24, left=0, top=0)
+        spacing = layout_text("[code]  A\tB[/code]", max_width=600, font_size=24, left=0, top=0)
+        cell_width = _font(CODE_FONT_NAME, 24).getlength(" ") + 4
+
+        self.assertEqual("".join(glyph.character for glyph in layout.glyphs), "AB**x**[center]Z")
+        self.assertTrue(all(not glyph.bold and not glyph.italic for glyph in layout.glyphs[2:7]))
+        self.assertEqual(spacing.glyphs[0].x, 2 * cell_width)
+        self.assertAlmostEqual(spacing.glyphs[1].x, 4 * cell_width)
+        self.assertNotEqual(layout.glyphs[-1].image.tobytes(), code_font.glyphs[0].image.tobytes())
+
+    def test_unmatched_code_delimiters_and_code_wrapping(self) -> None:
+        unmatched_open = layout_text("A[code]**x", max_width=500, left=0, top=0)
+        unmatched_close = layout_text("A[/code]B", max_width=500, left=0, top=0)
+        wrapped = layout_text("[code]WWWWWW[/code]", max_width=40, font_size=24, left=0, top=0)
+        code_star = layout_text("*", max_width=100, font_name=CODE_FONT_NAME, left=0, top=0)
+        code_w = layout_text("W", max_width=100, font_name=CODE_FONT_NAME, font_size=24, left=0, top=0)
+
+        self.assertEqual("".join(glyph.character for glyph in unmatched_open.glyphs), "A**x")
+        self.assertEqual(unmatched_open.glyphs[1].image.tobytes(), code_star.glyphs[0].image.tobytes())
+        self.assertEqual("".join(glyph.character for glyph in unmatched_close.glyphs), "A[/code]B")
+        self.assertGreater(wrapped.line_count, 1)
+        self.assertTrue(all(glyph.image.tobytes() == code_w.glyphs[0].image.tobytes() for glyph in wrapped.glyphs))
+
+    def test_code_delimiter_only_lines_do_not_add_blank_rows(self) -> None:
+        layout = layout_text("[code]\n  A\n[/code]\nB", max_width=300, left=0, top=0)
+
+        self.assertEqual("".join(glyph.character for glyph in layout.glyphs), "AB")
+        self.assertEqual(layout.line_count, 2)
+        self.assertGreater(layout.glyphs[0].x, 0)
+        self.assertGreater(layout.glyphs[1].y, layout.glyphs[0].y)
+
+    def test_video_cues_inside_code_are_literal_and_do_not_create_pauses_or_stages(self) -> None:
+        source = "[code]\n[pan right]\n[pause 2]\n[center]\n**x**\n[/code]\n[pan left] B[pause]"
+        document = layout_document(source, max_width=600, left=0, top=0)
+
+        self.assertEqual(
+            [(block.direction, block.text) for block in document.blocks],
+            [(None, "[code]\n[pan right]\n[pause 2]\n[center]\n**x**\n[/code]"), ("left", "B")],
+        )
+        self.assertEqual(document.blocks[0].pauses, ())
+        self.assertEqual([(pause.glyph_index, pause.seconds) for pause in document.blocks[1].pauses], [(1, 1)])
+        self.assertIn("[", "".join(glyph.character for glyph in document.blocks[0].layout.glyphs))
+        self.assertEqual(
+            [glyph.image.tobytes() for glyph in document.preview.glyphs],
+            [glyph.image.tobytes() for block in document.blocks for glyph in block.layout.glyphs],
         )
 
     def test_unsupported_font_is_rejected(self) -> None:

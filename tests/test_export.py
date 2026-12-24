@@ -74,6 +74,39 @@ class AnimationExportTests(unittest.TestCase):
 
         self.assertNotEqual(frames["Architects Daughter"][-1].tobytes(), frames["Handlee"][-1].tobytes())
 
+    def test_code_font_is_used_in_regular_and_staged_export_frames(self) -> None:
+        regular_frames = {
+            name: list(
+                animation_frames(
+                    layout_text(text, max_width=300, left=20, top=20),
+                    (360, 240),
+                    show_hand=False,
+                    zoom_out_at_end=False,
+                )
+            )
+            for name, text in (
+                ("code", "A[code]R[/code]B"),
+                ("plain", "ARB"),
+            )
+        }
+        staged_frames = {
+            name: list(
+                animation_frames(
+                    layout_document(text, max_width=300, left=20, top=20),
+                    (360, 240),
+                    show_hand=False,
+                    zoom_out_at_end=False,
+                )
+            )
+            for name, text in (
+                ("code", "[code]R[/code]\n[pan right]\n[code]B[/code]"),
+                ("plain", "R\n[pan right] B"),
+            )
+        }
+
+        self.assertNotEqual(regular_frames["code"][-1].tobytes(), regular_frames["plain"][-1].tobytes())
+        self.assertNotEqual(staged_frames["code"][-1].tobytes(), staged_frames["plain"][-1].tobytes())
+
     def test_stage_direction_pans_to_blank_space_and_finally_fits_all_blocks(self) -> None:
         document = layout_document("A\n[pan right]\nB", max_width=180, left=20, top=20)
         transparent_hand = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
