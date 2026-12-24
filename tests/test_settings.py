@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -46,6 +47,24 @@ class SettingsTests(unittest.TestCase):
         self.path.write_text("SHOWHAND=no\n", encoding="utf-8")
 
         self.assertEqual(load_settings(self.path), AppSettings(show_hand=False))
+
+    def test_last_folder_round_trips_case_and_special_characters(self) -> None:
+        last_folder = str(Path(self.temp_dir.name) / "MiXeD = folder\nsecond")
+        settings = AppSettings(last_folder=last_folder)
+
+        save_settings(settings, self.path)
+
+        self.assertIn(
+            f"LASTFOLDER={json.dumps(last_folder, ensure_ascii=False)}",
+            self.path.read_text(encoding="utf-8"),
+        )
+        self.assertEqual(load_settings(self.path), settings)
+
+    def test_invalid_last_folder_uses_default(self) -> None:
+        for value in ("relative/path", "not-json", "42"):
+            with self.subTest(value=value):
+                self.path.write_text(f"LASTFOLDER={value}\n", encoding="utf-8")
+                self.assertIsNone(load_settings(self.path).last_folder)
 
     def test_saves_and_reloads_values_while_preserving_comments_and_unknown_entries(self) -> None:
         self.path.write_text(

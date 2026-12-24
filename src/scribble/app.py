@@ -69,6 +69,7 @@ class ScribbleApp:
                 parent=self.root,
             )
             settings = AppSettings()
+        self._last_folder = Path(settings.last_folder) if settings.last_folder is not None else None
         self._show_hand_var = tk.BooleanVar(master=self.root, value=settings.show_hand)
         self._zoom_out_at_end_var = tk.BooleanVar(master=self.root, value=settings.zoom_out_at_end)
         self._extra_seconds_at_end_var = tk.IntVar(master=self.root, value=settings.extra_seconds_at_end)
@@ -190,6 +191,7 @@ class ScribbleApp:
             extra_seconds_at_end=self._extra_seconds_at_end_var.get(),
             aspect_ratio=self._aspect_ratio_var.get(),
             font=self._font_var.get(),
+            last_folder=str(self._last_folder) if self._last_folder is not None else None,
         )
         try:
             save_settings(settings, self._settings_path)
@@ -314,10 +316,15 @@ class ScribbleApp:
             dialog.destroy()
 
     def load_document(self) -> None:
+        options: dict[str, str] = {}
+        initial_folder = self._existing_last_folder()
+        if initial_folder is not None:
+            options["initialdir"] = str(initial_folder)
         selected_path = filedialog.askopenfilename(
             parent=self.root,
             title="Load document",
             filetypes=(("Scribble documents", "*.scrib"),),
+            **options,
         )
         if not selected_path:
             return
@@ -328,6 +335,8 @@ class ScribbleApp:
         except (OSError, UnicodeError) as error:
             messagebox.showerror("Load failed", f"Could not load {source}:\n{error}", parent=self.root)
             return
+        if source.suffix.lower() == ".scrib":
+            self._remember_document_folder(source)
         self._show_document_editor(text, source, f"Edit {source.name}")
 
     def save_document(self) -> None:
@@ -343,8 +352,12 @@ class ScribbleApp:
         if save_as or destination is None:
             options: dict[str, str] = {}
             if destination is not None:
-                options["initialdir"] = str(destination.parent)
                 options["initialfile"] = destination.name
+            initial_folder = self._existing_last_folder()
+            if initial_folder is not None:
+                options["initialdir"] = str(initial_folder)
+            elif destination is not None:
+                options["initialdir"] = str(destination.parent)
             selected_path = filedialog.asksaveasfilename(
                 parent=self.root,
                 title="Save document",
@@ -365,6 +378,7 @@ class ScribbleApp:
             messagebox.showerror("Save failed", f"Could not save {destination}:\n{error}", parent=self.root)
             return
 
+        self._remember_document_folder(destination)
         self._source_text = text
         self._document_path = destination
         if editor_is_open:
@@ -372,6 +386,14 @@ class ScribbleApp:
             self._editor_original_text = text
             assert self._editor_text is not None
             self._editor_text.edit_modified(False)
+
+    def _existing_last_folder(self) -> Path | None:
+        if self._last_folder is not None and self._last_folder.is_dir():
+            return self._last_folder
+        return None
+
+    def _remember_document_folder(self, path: Path) -> None:
+        self._last_folder = path.parent.resolve()
 
     def _submit_document(self, dialog: tk.Toplevel, text_input: tk.Text) -> None:
         text = self._editor_value()

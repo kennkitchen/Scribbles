@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ class AppSettings:
     extra_seconds_at_end: int = 0
     aspect_ratio: str = "16:9"
     font: str = DEFAULT_FONT_NAME
+    last_folder: str | None = None
 
 
 _SETTING_KEYS = (
@@ -24,6 +26,7 @@ _SETTING_KEYS = (
     "EXTRASECONDSATEND",
     "VIDEOASPECTRATIO",
     "FONT",
+    "LASTFOLDER",
 )
 
 
@@ -40,26 +43,34 @@ def load_settings(path: Path = SETTINGS_PATH) -> AppSettings:
         "EXTRASECONDSATEND": settings.extra_seconds_at_end,
         "VIDEOASPECTRATIO": settings.aspect_ratio,
         "FONT": settings.font,
+        "LASTFOLDER": settings.last_folder,
     }
     for line in lines:
         if "=" not in line or line.lstrip().startswith("#"):
             continue
         key, value = (part.strip() for part in line.split("=", 1))
-        value = value.casefold()
+        normalized_value = value.casefold()
         if key in ("SHOWHAND", "ZOOMOUTATEND"):
-            if value in ("yes", "no"):
-                values[key] = value == "yes"
+            if normalized_value in ("yes", "no"):
+                values[key] = normalized_value == "yes"
         elif key == "EXTRASECONDSATEND":
-            if len(value) == 1 and value in "0123456789":
-                seconds = int(value)
+            if len(normalized_value) == 1 and normalized_value in "0123456789":
+                seconds = int(normalized_value)
                 values[key] = seconds
         elif key == "VIDEOASPECTRATIO":
-            if value == "43":
+            if normalized_value == "43":
                 values[key] = "4:3"
-            elif value == "169":
+            elif normalized_value == "169":
                 values[key] = "16:9"
-        elif key == "FONT" and value in {font_name.casefold() for font_name in FONT_NAMES}:
-            values[key] = next(font_name for font_name in FONT_NAMES if font_name.casefold() == value)
+        elif key == "FONT" and normalized_value in {font_name.casefold() for font_name in FONT_NAMES}:
+            values[key] = next(font_name for font_name in FONT_NAMES if font_name.casefold() == normalized_value)
+        elif key == "LASTFOLDER":
+            try:
+                last_folder = json.loads(value)
+            except json.JSONDecodeError:
+                continue
+            if last_folder is None or (isinstance(last_folder, str) and Path(last_folder).is_absolute()):
+                values[key] = last_folder
 
     return AppSettings(
         show_hand=values["SHOWHAND"],
@@ -67,6 +78,7 @@ def load_settings(path: Path = SETTINGS_PATH) -> AppSettings:
         extra_seconds_at_end=values["EXTRASECONDSATEND"],
         aspect_ratio=values["VIDEOASPECTRATIO"],
         font=values["FONT"],
+        last_folder=values["LASTFOLDER"],
     )
 
 
@@ -79,6 +91,10 @@ def save_settings(settings: AppSettings, path: Path = SETTINGS_PATH) -> None:
         raise ValueError("Video aspect ratio must be 4:3 or 16:9.")
     if settings.font not in FONT_NAMES:
         raise ValueError("Font must be one of the supported font names.")
+    if settings.last_folder is not None and (
+        not isinstance(settings.last_folder, str) or not Path(settings.last_folder).is_absolute()
+    ):
+        raise ValueError("Last folder must be an absolute path or None.")
 
     serialized = {
         "SHOWHAND": "yes" if settings.show_hand else "no",
@@ -86,6 +102,7 @@ def save_settings(settings: AppSettings, path: Path = SETTINGS_PATH) -> None:
         "EXTRASECONDSATEND": str(settings.extra_seconds_at_end),
         "VIDEOASPECTRATIO": "43" if settings.aspect_ratio == "4:3" else "169",
         "FONT": settings.font,
+        "LASTFOLDER": json.dumps(settings.last_folder, ensure_ascii=False),
     }
     try:
         original_lines = path.read_text(encoding="utf-8").splitlines(keepends=True)

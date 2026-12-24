@@ -1,5 +1,5 @@
 # Scribbles
-![Static Badge](https://img.shields.io/badge/version-0.10.0-blue)
+![Static Badge](https://img.shields.io/badge/version-0.11.0-blue)
 
 Scribbles is a small desktop whiteboard app that animates typed text as if a hand were writing it with a marker.
 
@@ -34,7 +34,7 @@ Use **Settings > Extra seconds at end:** to hold the final exported video view f
 
 Use **Settings > Video aspect ratio:** to choose 16:9 or 4:3 for exported MP4s. The default is 16:9; the export viewport expands as needed to contain the current board without stretching or cropping it.
 
-Settings, including the selected font, are loaded from `.settings` in the project directory when the app starts and saved when you exit. If the file is missing, the defaults are used and the file is created the next time you exit.
+Settings, including the selected font and the most recently used `.scrib` folder, are loaded from `.settings` in the project directory when the app starts and saved when you exit. Load and Save dialogs open in that folder when it still exists; successful `.scrib` opens and saves update it. If the file is missing, the defaults are used and the file is created the next time you exit.
 
 Use Markdown-style `*italic*` or `_italic_` and `**bold**` or `__bold__` in the editor; combined formatting such as `***bold italic***` is supported. Unmatched markers are written literally, and prefix a marker with a backslash (for example, `\*` or `\_`) to write it literally. The original notation is preserved when documents are saved.
 

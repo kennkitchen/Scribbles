@@ -1,3 +1,4 @@
+import json
 import tempfile
 import tkinter as tk
 import unittest
@@ -98,6 +99,7 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.assertEqual(self.app.canvas.find_withtag("code-border"), ())
 
     def test_export_snapshots_settings_before_starting_worker(self) -> None:
+        self.app._last_folder = Path(self.temp_dir.name)
         self.app._font_var.set("Handlee")
         self.app.start_document("A")
         document = self.app._current_document
@@ -140,6 +142,7 @@ class ScribbleAppFileTests(unittest.TestCase):
             extra_seconds_at_end=7,
             aspect_ratio="4:3",
         )
+        self.assertEqual(self.app._last_folder, Path(self.temp_dir.name))
 
     def test_font_change_relayouts_active_board_without_changing_source(self) -> None:
         source = "[right] **Hello**"
@@ -172,8 +175,11 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.assertGreater(preview.glyphs[1].x, preview.glyphs[0].x)
 
     def test_settings_are_loaded_on_start_and_saved_by_file_exit(self) -> None:
+        last_folder = Path(self.temp_dir.name) / "MiXeD folder"
+        last_folder.mkdir()
         self.settings_path.write_text(
-            "SHOWHAND=no\nZOOMOUTATEND=no\nEXTRASECONDSATEND=7\nVIDEOASPECTRATIO=43\nFONT=Handlee\n",
+            "SHOWHAND=no\nZOOMOUTATEND=no\nEXTRASECONDSATEND=7\nVIDEOASPECTRATIO=43\nFONT=Handlee\n"
+            f"LASTFOLDER={json.dumps(str(last_folder))}\n",
             encoding="utf-8",
         )
         loaded_root = tk.Tk()
@@ -185,6 +191,7 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.assertEqual(loaded_app._extra_seconds_at_end_var.get(), 7)
         self.assertEqual(loaded_app._aspect_ratio_var.get(), "4:3")
         self.assertEqual(loaded_app._font_var.get(), "Handlee")
+        self.assertEqual(loaded_app._last_folder, last_folder)
 
         loaded_app._show_hand_var.set(True)
         loaded_app._zoom_out_at_end_var.set(True)
@@ -200,6 +207,7 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.assertIn("EXTRASECONDSATEND=3", self.settings_path.read_text(encoding="utf-8"))
         self.assertIn("VIDEOASPECTRATIO=169", self.settings_path.read_text(encoding="utf-8"))
         self.assertIn("FONT=Permanent Marker", self.settings_path.read_text(encoding="utf-8"))
+        self.assertIn(f"LASTFOLDER={json.dumps(str(last_folder))}", self.settings_path.read_text(encoding="utf-8"))
 
         next_root = tk.Tk()
         next_root.withdraw()
@@ -210,6 +218,7 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.assertEqual(next_app._extra_seconds_at_end_var.get(), 3)
         self.assertEqual(next_app._aspect_ratio_var.get(), "16:9")
         self.assertEqual(next_app._font_var.get(), "Permanent Marker")
+        self.assertEqual(next_app._last_folder, last_folder)
 
     def test_window_close_saves_settings_before_destroying(self) -> None:
         self.app._show_hand_var.set(False)
@@ -263,6 +272,7 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.assertEqual(saved_path.read_bytes(), content.encode("utf-8"))
         self.assertEqual(self.app._document_path, saved_path)
         self.assertEqual(self._editor_value(), content)
+        self.assertEqual(self.app._last_folder, saved_path.parent.resolve())
 
     def test_save_reuses_associated_path_and_saves_current_editor_contents(self) -> None:
         destination = Path(self.temp_dir.name) / "draft.scrib"
@@ -278,6 +288,44 @@ class ScribbleAppFileTests(unittest.TestCase):
 
         save_dialog.assert_not_called()
         self.assertEqual(destination.read_text(encoding="utf-8"), "first update")
+        self.assertEqual(self.app._last_folder, destination.parent.resolve())
+
+    def test_save_as_prefers_last_folder_and_keeps_associated_filename(self) -> None:
+        associated_folder = Path(self.temp_dir.name) / "associated"
+        remembered_folder = Path(self.temp_dir.name) / "remembered"
+        associated_folder.mkdir()
+        remembered_folder.mkdir()
+        associated_path = associated_folder / "current.scrib"
+        self.app.new_document()
+        assert self.app._editor_text is not None
+        self.app._editor_text.insert("1.0", "content")
+        self.app._editor_path = associated_path
+        self.app._document_path = associated_path
+        self.app._last_folder = remembered_folder
+        destination = Path(self.temp_dir.name) / "copy.scrib"
+
+        with patch("scribble.app.filedialog.asksaveasfilename", return_value=str(destination)) as save_dialog:
+            self.app.save_as_document()
+
+        self.assertEqual(save_dialog.call_args.kwargs["initialdir"], str(remembered_folder))
+        self.assertEqual(save_dialog.call_args.kwargs["initialfile"], associated_path.name)
+        self.assertEqual(self.app._last_folder, destination.parent.resolve())
+
+    def test_save_as_falls_back_to_associated_folder_if_last_folder_is_missing(self) -> None:
+        associated_folder = Path(self.temp_dir.name) / "associated"
+        associated_folder.mkdir()
+        associated_path = associated_folder / "current.scrib"
+        self.app.new_document()
+        assert self.app._editor_text is not None
+        self.app._editor_path = associated_path
+        self.app._document_path = associated_path
+        self.app._last_folder = Path(self.temp_dir.name) / "missing"
+        destination = associated_folder / "copy.scrib"
+
+        with patch("scribble.app.filedialog.asksaveasfilename", return_value=str(destination)) as save_dialog:
+            self.app.save_as_document()
+
+        self.assertEqual(save_dialog.call_args.kwargs["initialdir"], str(associated_folder))
 
     def test_load_populates_editor_and_preserves_original_line_endings_when_saved_unchanged(self) -> None:
         source = Path(self.temp_dir.name) / "loaded.scrib"
@@ -288,9 +336,47 @@ class ScribbleAppFileTests(unittest.TestCase):
             self.app.load_document()
 
         self.assertEqual(self._editor_value(), original)
+        self.assertEqual(self.app._last_folder, source.parent.resolve())
         self.assertIsNone(self.app._current_document)
         self.app.save_document()
         self.assertEqual(source.read_bytes(), original.encode("utf-8"))
+
+    def test_load_dialog_uses_existing_last_folder_and_updates_it_on_success(self) -> None:
+        previous_folder = Path(self.temp_dir.name) / "previous"
+        selected_folder = Path(self.temp_dir.name) / "selected"
+        previous_folder.mkdir()
+        selected_folder.mkdir()
+        source = selected_folder / "loaded.scrib"
+        source.write_text("Loaded", encoding="utf-8")
+        self.app._last_folder = previous_folder
+
+        with patch("scribble.app.filedialog.askopenfilename", return_value=str(source)) as load_dialog:
+            self.app.load_document()
+
+        self.assertEqual(load_dialog.call_args.kwargs["initialdir"], str(previous_folder))
+        self.assertEqual(self.app._last_folder, selected_folder.resolve())
+
+    def test_load_dialog_omits_nonexistent_last_folder(self) -> None:
+        source = Path(self.temp_dir.name) / "loaded.scrib"
+        source.write_text("Loaded", encoding="utf-8")
+        self.app._last_folder = Path(self.temp_dir.name) / "missing"
+
+        with patch("scribble.app.filedialog.askopenfilename", return_value=str(source)) as load_dialog:
+            self.app.load_document()
+
+        self.assertNotIn("initialdir", load_dialog.call_args.kwargs)
+        self.assertEqual(self.app._last_folder, source.parent.resolve())
+
+    def test_loading_other_file_types_does_not_change_last_folder(self) -> None:
+        previous_folder = Path(self.temp_dir.name)
+        source = previous_folder / "notes.txt"
+        source.write_text("Loaded", encoding="utf-8")
+        self.app._last_folder = previous_folder
+
+        with patch("scribble.app.filedialog.askopenfilename", return_value=str(source)):
+            self.app.load_document()
+
+        self.assertEqual(self.app._last_folder, previous_folder)
 
     def test_submit_loaded_text_starts_writing_and_keeps_its_path(self) -> None:
         source = Path(self.temp_dir.name) / "loaded.scrib"
@@ -411,6 +497,8 @@ class ScribbleAppFileTests(unittest.TestCase):
     def test_failed_save_keeps_the_existing_path_and_reports_an_error(self) -> None:
         destination = Path(self.temp_dir.name) / "cannot-write.scrib"
         destination.mkdir()
+        previous_folder = Path(self.temp_dir.name) / "previous"
+        self.app._last_folder = previous_folder
         self.app.new_document()
         assert self.app._editor_text is not None
         self.app._editor_text.insert("1.0", "draft")
@@ -425,8 +513,11 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.assertIsNone(self.app._document_path)
         self.assertIsNone(self.app._editor_path)
         self.assertEqual(self._editor_value(), "draft")
+        self.assertEqual(self.app._last_folder, previous_folder)
 
     def test_canceling_load_does_not_replace_open_editor(self) -> None:
+        previous_folder = Path(self.temp_dir.name)
+        self.app._last_folder = previous_folder
         self.app.new_document()
         assert self.app._editor_text is not None
         self.app._editor_text.insert("1.0", "keep this draft")
@@ -435,8 +526,11 @@ class ScribbleAppFileTests(unittest.TestCase):
             self.app.load_document()
 
         self.assertEqual(self._editor_value(), "keep this draft")
+        self.assertEqual(self.app._last_folder, previous_folder)
 
     def test_load_error_reports_failure_without_replacing_editor(self) -> None:
+        previous_folder = Path(self.temp_dir.name)
+        self.app._last_folder = previous_folder
         self.app.new_document()
         assert self.app._editor_text is not None
         self.app._editor_text.insert("1.0", "keep this draft")
@@ -449,6 +543,7 @@ class ScribbleAppFileTests(unittest.TestCase):
 
         show_error.assert_called_once()
         self.assertEqual(self._editor_value(), "keep this draft")
+        self.assertEqual(self.app._last_folder, previous_folder)
 
     def test_canceling_editor_keeps_board_document_unchanged(self) -> None:
         self.app.start_document("Existing board text")
