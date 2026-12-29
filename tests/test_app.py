@@ -98,6 +98,27 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.app.start_document("Plain text")
         self.assertEqual(self.app.canvas.find_withtag("code-border"), ())
 
+    def test_preview_shows_stage_directions_but_keeps_export_document_cue_free(self) -> None:
+        self.app.start_document("[pan right] A\n[center]B[pause 2]")
+
+        self.assertIsNotNone(self.app._current_document)
+        self.assertIsNotNone(self.app._current_layout)
+        assert self.app._current_document is not None
+        assert self.app._current_layout is not None
+        self.assertEqual("".join(glyph.character for glyph in self.app._current_layout.glyphs), "[panright]A[center]B")
+        self.assertEqual("".join(glyph.character for glyph in self.app._current_document.preview.glyphs), "AB")
+        self.assertEqual(self.app._current_document.blocks[0].direction, "right")
+        self.assertEqual(self.app._current_document.blocks[0].pauses[0].seconds, 2)
+
+    def test_preview_shows_cue_only_input_even_when_it_cannot_be_exported(self) -> None:
+        self.app.start_document("[center]")
+
+        self.assertIsNotNone(self.app._current_layout)
+        self.assertEqual("".join(glyph.character for glyph in self.app._current_layout.glyphs), "[center]")
+        self.assertIsNotNone(self.app._current_document)
+        assert self.app._current_document is not None
+        self.assertFalse(self.app._current_document.preview.glyphs)
+
     def test_export_snapshots_settings_before_starting_worker(self) -> None:
         self.app._last_folder = Path(self.temp_dir.name)
         self.app._font_var.set("Handlee")

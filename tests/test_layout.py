@@ -33,6 +33,58 @@ class TextLayoutTests(unittest.TestCase):
             + [glyph.image.tobytes() for glyph in document.blocks[1].layout.glyphs],
         )
 
+    def test_preview_directives_are_visible_in_monospace_without_changing_video_layout(self) -> None:
+        source = "[pan right] A\n[center]**B**[pause 2]\n[code][pan left][/code]"
+        document = layout_document(source, max_width=500, show_directives=True)
+        preview = document.preview_with_directives
+        expected_plain = layout_document(source, max_width=500)
+        expected_pan = layout_text("[pan right]", max_width=500, font_name=CODE_FONT_NAME)
+
+        self.assertIsNotNone(preview)
+        assert preview is not None
+        self.assertEqual("".join(glyph.character for glyph in preview.glyphs), "[panright]A[center]B[panleft]")
+        self.assertEqual("".join(glyph.character for glyph in document.preview.glyphs), "AB[panleft]")
+        self.assertEqual(
+            [(block.direction, block.text, block.pauses, block.alignment) for block in document.blocks],
+            [(block.direction, block.text, block.pauses, block.alignment) for block in expected_plain.blocks],
+        )
+        self.assertEqual(
+            [glyph.image.tobytes() for glyph in preview.glyphs[:10]],
+            [glyph.image.tobytes() for glyph in expected_pan.glyphs],
+        )
+        self.assertTrue(all(not glyph.bold and not glyph.italic for glyph in preview.glyphs[10:18]))
+        self.assertTrue(preview.glyphs[19].bold)
+        self.assertIsNotNone(preview.glyphs[20].code_span)
+        self.assertEqual(len(preview.code_regions), 1)
+
+    def test_preview_directives_cover_all_directions_and_cue_only_input(self) -> None:
+        for cue in (
+            "[pan up]",
+            "[pan down]",
+            "[pan left]",
+            "[pan right]",
+            "[PaN\tUp]",
+            "[LEFT]",
+            "[Center]",
+            "[RIGHT]",
+        ):
+            with self.subTest(cue=cue):
+                document = layout_document(cue, max_width=500, show_directives=True)
+                preview = document.preview_with_directives
+                expected = layout_text(f"[code]{cue}[/code]", max_width=500, font_name=CODE_FONT_NAME)
+
+                self.assertIsNotNone(preview)
+                assert preview is not None
+                self.assertEqual("".join(glyph.character for glyph in preview.glyphs), "".join(c for c in cue if not c.isspace()))
+                self.assertEqual(
+                    [glyph.image.tobytes() for glyph in preview.glyphs],
+                    [glyph.image.tobytes() for glyph in expected.glyphs],
+                )
+                if cue.casefold().startswith("[pan"):
+                    self.assertEqual([glyph.x for glyph in preview.glyphs], [glyph.x for glyph in expected.glyphs])
+                self.assertFalse(preview.code_regions)
+                self.assertFalse(document.preview.glyphs)
+
     def test_code_font_is_packaged_separately_and_selected_only_inside_code_spans(self) -> None:
         self.assertTrue(CODE_FONT_PATH.is_file())
         self.assertEqual(CODE_FONT_PATH.parent, FONT_DIR)

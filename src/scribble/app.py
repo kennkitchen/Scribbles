@@ -428,13 +428,13 @@ class ScribbleApp:
             return
 
         usable_width = max(220, self.canvas.winfo_width() - 190)
-        document = layout_document(text, usable_width, font_name=self._font_var.get())
-        if not document.preview.glyphs:
+        document = layout_document(text, usable_width, font_name=self._font_var.get(), show_directives=True)
+        layout = document.preview_with_directives or document.preview
+        if not layout.glyphs:
             self.canvas.configure(scrollregion=(0, 0, self.canvas.winfo_width(), self.canvas.winfo_height()))
             self._center_hint()
             return
         self._current_document = document
-        layout = document.preview
         self._write_layout(layout)
 
     def _write_layout(self, layout: TextLayout) -> None:

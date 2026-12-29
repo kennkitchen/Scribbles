@@ -44,6 +44,7 @@ class _InlineToken:
     alignment: str = "left"
     code: bool = False
     code_span: int | None = None
+    monospace: bool = False
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,7 @@ class _StyledCharacter:
     alignment: str
     code: bool = False
     code_span: int | None = None
+    monospace: bool = False
 
 
 @dataclass(frozen=True)
@@ -97,6 +99,7 @@ class StageLayoutBlock:
 class DocumentLayout:
     preview: TextLayout
     blocks: tuple[StageLayoutBlock, ...]
+    preview_with_directives: TextLayout | None = None
 
     @property
     def has_stage_directions(self) -> bool:
@@ -179,9 +182,17 @@ def _render_glyph(
 
 _CODE_CUE = re.compile(r"\[(/?)code\]", re.IGNORECASE)
 _ALIGNMENT_CUE = re.compile(r"\[(left|center|right)\]", re.IGNORECASE)
+_STAGE_CUE = re.compile(r"^\s*\[pan\s+(up|down|left|right)\]\s*(.*)$", re.IGNORECASE)
+_STAGE_CUE_PREFIX = re.compile(r"^[ \t]*(?P<cue>\[pan[ \t]+(?:up|down|left|right)\])", re.IGNORECASE)
+_PAUSE_CUE = re.compile(r"\[pause(?:\s+(\d+))?\]", re.IGNORECASE)
 
 
-def _parse_inline_markdown(text: str, initial_alignment: str = "left") -> tuple[_StyledCharacter, ...]:
+def _parse_inline_markdown(
+    text: str,
+    initial_alignment: str = "left",
+    *,
+    show_directives: bool = False,
+) -> tuple[_StyledCharacter, ...]:
     tokens: list[_InlineToken] = []
     index = 0
     alignment = initial_alignment
@@ -201,6 +212,28 @@ def _parse_inline_markdown(text: str, initial_alignment: str = "left") -> tuple[
         return line_start, line_end, only_delimiter
 
     while index < len(text):
+        if show_directives and not in_code and (index == 0 or text[index - 1] == "\n"):
+            line_end = text.find("\n", index)
+            if line_end < 0:
+                line_end = len(text)
+            stage_cue = _STAGE_CUE_PREFIX.match(text[index:line_end])
+            if stage_cue is not None:
+                cue_start = index + stage_cue.start("cue")
+                cue_text = stage_cue.group("cue")
+                for cue_offset, character in enumerate(cue_text):
+                    tokens.append(
+                        _InlineToken(
+                            character,
+                            cue_start + cue_offset,
+                            alignment=alignment,
+                            monospace=True,
+                        )
+                    )
+                line_has_text = True
+                alignment_line_pending = False
+                index = cue_start + len(cue_text)
+                continue
+
         code_cue = _CODE_CUE.match(text, index)
         if code_cue is not None:
             is_closing = bool(code_cue.group(1))
@@ -261,6 +294,24 @@ def _parse_inline_markdown(text: str, initial_alignment: str = "left") -> tuple[
         alignment_cue = _ALIGNMENT_CUE.match(text, index)
         if alignment_cue is not None:
             alignment = alignment_cue.group(1).lower()
+            if show_directives:
+                if line_has_text:
+                    tokens.append(_InlineToken("\n", index, alignment=alignment))
+                    line_has_text = False
+                alignment_break_pending = False
+                alignment_line_pending = False
+                for cue_offset, character in enumerate(alignment_cue.group()):
+                    tokens.append(
+                        _InlineToken(
+                            character,
+                            index + cue_offset,
+                            alignment=alignment,
+                            monospace=True,
+                        )
+                    )
+                line_has_text = True
+                index = alignment_cue.end()
+                continue
             if line_has_text:
                 line_has_text = False
                 alignment_break_pending = True
@@ -338,11 +389,12 @@ def _parse_inline_markdown(text: str, initial_alignment: str = "left") -> tuple[
                         _StyledCharacter(
                             character,
                             token.source_index + marker_offset,
-                            not token.code and any(len(marker) in (2, 3) for marker in active_markers),
-                            not token.code and any(len(marker) in (1, 3) for marker in active_markers),
+                            not token.code and not token.monospace and any(len(marker) in (2, 3) for marker in active_markers),
+                            not token.code and not token.monospace and any(len(marker) in (1, 3) for marker in active_markers),
                             token.alignment,
                             token.code,
                             token.code_span,
+                            token.monospace,
                         )
                     )
             continue
@@ -350,11 +402,12 @@ def _parse_inline_markdown(text: str, initial_alignment: str = "left") -> tuple[
             _StyledCharacter(
                 token.value,
                 token.source_index,
-                not token.code and any(len(marker) in (2, 3) for marker in active_markers),
-                not token.code and any(len(marker) in (1, 3) for marker in active_markers),
+                not token.code and not token.monospace and any(len(marker) in (2, 3) for marker in active_markers),
+                not token.code and not token.monospace and any(len(marker) in (1, 3) for marker in active_markers),
                 token.alignment,
                 token.code,
                 token.code_span,
+                token.monospace,
             )
         )
     return tuple(characters)
@@ -381,8 +434,21 @@ def _code_character_mask(text: str, in_code: bool) -> tuple[tuple[bool, ...], bo
     return tuple(mask), in_code
 
 
-_STAGE_CUE = re.compile(r"^\s*\[pan\s+(up|down|left|right)\]\s*(.*)$", re.IGNORECASE)
-_PAUSE_CUE = re.compile(r"\[pause(?:\s+(\d+))?\]", re.IGNORECASE)
+def _preview_text_with_directives(text: str) -> str:
+    lines: list[str] = []
+    in_code = False
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    for line in normalized.split("\n"):
+        code_mask, in_code = _code_character_mask(line, in_code)
+        removed = {
+            index
+            for cue in _PAUSE_CUE.finditer(line)
+            if not any(code_mask[cue.start():cue.end()])
+            and (cue.group(1) is None or int(cue.group(1)) > 0)
+            for index in range(cue.start(), cue.end())
+        }
+        lines.append("".join(character for index, character in enumerate(line) if index not in removed))
+    return "\n".join(lines)
 
 
 def parse_stage_directions(text: str) -> tuple[StageText, ...]:
@@ -498,6 +564,7 @@ def layout_document(
     max_width: float,
     *,
     font_name: str = DEFAULT_FONT_NAME,
+    show_directives: bool = False,
     **layout_options: float,
 ) -> DocumentLayout:
     """Build cue-free live preview and individual layouts for video stages."""
@@ -519,7 +586,16 @@ def layout_document(
     )
     preview_text = "\n\n".join(block.text for block in blocks)
     preview = layout_text(preview_text, max_width, font_name=font_name, **layout_options)
-    return DocumentLayout(preview, blocks)
+    preview_with_directives = None
+    if show_directives:
+        preview_with_directives = layout_text(
+            _preview_text_with_directives(text),
+            max_width,
+            font_name=font_name,
+            show_directives=True,
+            **layout_options,
+        )
+    return DocumentLayout(preview, blocks, preview_with_directives)
 
 
 def realign_text_layout(layout: TextLayout, viewport_width: float) -> TextLayout:
@@ -578,7 +654,17 @@ def realign_text_layout(layout: TextLayout, viewport_width: float) -> TextLayout
 def realign_document_layout(document: DocumentLayout, viewport_width: float) -> DocumentLayout:
     """Return a document whose preview and stage layouts fit the export viewport."""
     blocks = tuple(replace(block, layout=realign_text_layout(block.layout, viewport_width)) for block in document.blocks)
-    return replace(document, preview=realign_text_layout(document.preview, viewport_width), blocks=blocks)
+    preview_with_directives = (
+        realign_text_layout(document.preview_with_directives, viewport_width)
+        if document.preview_with_directives is not None
+        else None
+    )
+    return replace(
+        document,
+        preview=realign_text_layout(document.preview, viewport_width),
+        blocks=blocks,
+        preview_with_directives=preview_with_directives,
+    )
 
 
 def layout_text(
@@ -587,6 +673,7 @@ def layout_text(
     *,
     font_name: str = DEFAULT_FONT_NAME,
     initial_alignment: str = "left",
+    show_directives: bool = False,
     left: float = 48,
     top: float = 54,
     font_size: int = 42,
@@ -659,7 +746,7 @@ def layout_text(
         line_index += 1
 
     def character_font(character: _StyledCharacter) -> ImageFont.FreeTypeFont:
-        return code_font if character.code else font
+        return code_font if character.code or character.monospace else font
 
     def word_width(word: list[_StyledCharacter]) -> float:
         return sum(
@@ -707,6 +794,7 @@ def layout_text(
     for character in _parse_inline_markdown(
         text.replace("\r\n", "\n").replace("\r", "\n"),
         initial_alignment,
+        show_directives=show_directives,
     ):
         if character.character == "\n":
             finish_word()
@@ -714,9 +802,9 @@ def layout_text(
             paragraphs.append([])
         elif character.character.isspace():
             finish_word()
-            if character.code and character.character in " \t":
+            if (character.code or character.monospace) and character.character in " \t":
                 pending_gap.append(character)
-            elif character.code:
+            elif character.code or character.monospace:
                 pending_gap.append(replace(character, character=" "))
             elif not pending_gap or pending_gap[-1] is not None:
                 pending_gap.append(None)

@@ -20,6 +20,30 @@ from scribble.style import HAND_IMAGE
 
 
 class AnimationExportTests(unittest.TestCase):
+    def test_preview_directive_display_does_not_change_export_frames(self) -> None:
+        source = "A\n[pan right] [center]B[pause 2]"
+        without_preview_directives = layout_document(source, max_width=300, left=20, top=20)
+        with_preview_directives = layout_document(source, max_width=300, left=20, top=20, show_directives=True)
+
+        original_frames = list(
+            animation_frames(
+                without_preview_directives,
+                (360, 240),
+                show_hand=False,
+                zoom_out_at_end=False,
+            )
+        )
+        directive_frames = list(
+            animation_frames(
+                with_preview_directives,
+                (360, 240),
+                show_hand=False,
+                zoom_out_at_end=False,
+            )
+        )
+
+        self.assertEqual([frame.tobytes() for frame in original_frames], [frame.tobytes() for frame in directive_frames])
+
     def test_hand_image_is_loaded_from_the_assets_directory(self) -> None:
         self.assertEqual(HAND_IMAGE.parent.name, "assets")
         self.assertTrue(HAND_IMAGE.is_file())
