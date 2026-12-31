@@ -19,9 +19,12 @@ class FakeScheduler:
 
     def run_all(self) -> None:
         while self._callbacks:
-            callback_id = min(self._callbacks)
-            callback = self._callbacks.pop(callback_id)
-            callback()  # type: ignore[operator]
+            self.run_next()
+
+    def run_next(self) -> None:
+        callback_id = min(self._callbacks)
+        callback = self._callbacks.pop(callback_id)
+        callback()  # type: ignore[operator]
 
 
 class StrokeAnimatorTests(unittest.TestCase):
@@ -57,6 +60,56 @@ class StrokeAnimatorTests(unittest.TestCase):
         self.assertEqual(self.drawn[-1][-1], 1)
         self.assertEqual(self.hand_positions[-1], (10, 10 + hand_bounce_offset(4)))
 
+    def test_instant_strokes_are_revealed_without_hand_movement(self) -> None:
+        strokes = (
+            Stroke(((0, 0), (10, 0)), instant=True),
+            Stroke(((10, 0), (20, 0)), instant=True),
+            Stroke(((20, 0), (30, 0))),
+        )
+
+        self.assertTrue(self.animator.start(strokes))
+
+        self.assertEqual([stroke_index for stroke_index, *_ in self.drawn], [0, 1])
+        self.assertEqual(self.hand_positions, [(20, 0)])
+        self.scheduler.run_all()
+
+        self.assertEqual([stroke_index for stroke_index, *_ in self.drawn[:2]], [0, 1])
+        self.assertEqual(self.drawn[0][-1], 1)
+        self.assertEqual(self.hand_positions[1], (25, hand_bounce_offset(1)))
+        self.assertEqual(self.completions, 1)
+
+    def test_directive_only_strokes_reveal_and_complete_without_scheduling(self) -> None:
+        strokes = (
+            Stroke(((0, 0), (10, 0)), instant=True),
+            Stroke(((10, 0), (20, 0)), instant=True),
+        )
+
+        self.assertTrue(self.animator.start(strokes))
+
+        self.assertEqual([stroke_index for stroke_index, *_ in self.drawn], [0, 1])
+        self.assertTrue(all(progress == 1 for *_, progress in self.drawn))
+        self.assertEqual(self.scheduler._callbacks, {})
+        self.assertEqual(self.hand_positions, [])
+        self.assertEqual(self.completions, 1)
+
+    def test_instant_strokes_between_handwriting_strokes_do_not_move_hand(self) -> None:
+        strokes = (
+            Stroke(((0, 0), (10, 0))),
+            Stroke(((10, 0), (20, 0)), instant=True),
+            Stroke(((20, 0), (30, 0)), instant=True),
+            Stroke(((30, 0), (40, 0))),
+            Stroke(((40, 0), (50, 0)), instant=True),
+        )
+
+        self.animator.start(strokes)
+        self.scheduler.run_all()
+
+        instant_draws = [entry for entry in self.drawn if entry[0] in (1, 2, 4)]
+        self.assertEqual([entry[0] for entry in instant_draws], [1, 2, 4])
+        self.assertTrue(all(entry[-1] == 1 for entry in instant_draws))
+        self.assertEqual([position[0] for position in self.hand_positions], [0, 5, 10, 35, 40])
+        self.assertEqual(self.completions, 1)
+
     def test_bounce_moves_the_hand_and_restarts_its_phase(self) -> None:
         strokes = (Stroke(((0, 0), (10, 0), (20, 0))),)
 
@@ -80,11 +133,13 @@ class StrokeAnimatorTests(unittest.TestCase):
         self.assertEqual(self.hand_positions[6:], first_run)
 
     def test_cancel_stops_pending_animation_callbacks(self) -> None:
-        self.animator.start((Stroke(((0, 0), (10, 0))),))
+        self.animator.start((Stroke(((0, 0), (10, 0))), Stroke(((10, 0), (20, 0)), instant=True)))
+        self.scheduler.run_next()
+        self.scheduler.run_next()
         self.animator.cancel()
         self.scheduler.run_all()
 
-        self.assertEqual(self.drawn, [])
+        self.assertEqual([entry[0] for entry in self.drawn], [0, 0])
         self.assertEqual(self.completions, 0)
 
     def test_empty_input_does_not_schedule_animation(self) -> None:

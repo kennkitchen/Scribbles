@@ -56,6 +56,28 @@ class TextLayoutTests(unittest.TestCase):
         self.assertTrue(preview.glyphs[19].bold)
         self.assertIsNotNone(preview.glyphs[20].code_span)
         self.assertEqual(len(preview.code_regions), 1)
+        self.assertEqual(
+            [index for index, stroke in enumerate(preview.strokes) if stroke.instant],
+            list(range(10)) + list(range(11, 19)),
+        )
+
+    def test_only_preview_stage_directives_are_marked_for_instant_reveal(self) -> None:
+        document = layout_document("[center]A [code][pan left][/code] [unknown]", max_width=700, show_directives=True)
+        preview = document.preview_with_directives
+
+        self.assertIsNotNone(preview)
+        assert preview is not None
+        instant_characters = [
+            glyph.character for glyph, stroke in zip(preview.glyphs, preview.strokes, strict=True) if stroke.instant
+        ]
+        self.assertEqual("".join(instant_characters), "[center]")
+        self.assertFalse(any(stroke.instant for stroke in document.preview.strokes))
+
+        aligned = realign_text_layout(preview, 900)
+        self.assertEqual(
+            [stroke.instant for stroke in aligned.strokes],
+            [stroke.instant for stroke in preview.strokes],
+        )
 
     def test_preview_directives_cover_all_directions_and_cue_only_input(self) -> None:
         for cue in (

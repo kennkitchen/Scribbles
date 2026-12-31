@@ -110,6 +110,21 @@ class ScribbleAppFileTests(unittest.TestCase):
         self.assertEqual(self.app._current_document.blocks[0].direction, "right")
         self.assertEqual(self.app._current_document.blocks[0].pauses[0].seconds, 2)
 
+    def test_preview_directive_glyphs_appear_before_handwriting_animation(self) -> None:
+        self.app.start_document("[center]A")
+
+        self.assertIsNotNone(self.app._current_layout)
+        assert self.app._current_layout is not None
+        self.assertEqual(tuple(self.app._glyph_items), tuple(range(8)))
+        self.assertNotIn(8, self.app._glyph_items)
+
+    def test_directive_only_preview_does_not_show_or_park_the_hand(self) -> None:
+        self.app.start_document("[center]")
+
+        self.assertEqual(self.app.canvas.itemcget(self.app._hand_item, "state"), "hidden")
+        self.assertIsNone(self.app._parking_after_id)
+        self.assertEqual(tuple(self.app._glyph_items), tuple(range(8)))
+
     def test_preview_shows_cue_only_input_even_when_it_cannot_be_exported(self) -> None:
         self.app.start_document("[center]")
 

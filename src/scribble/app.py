@@ -487,6 +487,8 @@ class ScribbleApp:
         self._update_hand_visibility()
 
     def _animation_complete(self) -> None:
+        if not self._hand_present:
+            return
         self._parking_origin = tuple(self.canvas.coords(self._hand_item))
         self._parking_step = 0
         self._animate_hand_parking()

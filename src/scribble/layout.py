@@ -17,6 +17,7 @@ CODE_BORDER_RADIUS = 6
 @dataclass(frozen=True)
 class Stroke:
     points: tuple[Point, ...]
+    instant: bool = False
 
 
 @dataclass(frozen=True)
@@ -630,7 +631,7 @@ def realign_text_layout(layout: TextLayout, viewport_width: float) -> TextLayout
             glyphs[index] = replace(glyph, x=glyph.x + shift)
             glyph_shifts[index] = shift
             stroke = strokes[index]
-            strokes[index] = Stroke(tuple((x + shift, y) for x, y in stroke.points))
+            strokes[index] = replace(stroke, points=tuple((x + shift, y) for x, y in stroke.points))
 
     code_regions = tuple(
         replace(
@@ -732,7 +733,7 @@ def layout_text(
                     glyph.code_span,
                 )
                 stroke = strokes[glyph_index]
-                strokes[glyph_index] = Stroke(tuple((x + shift, y) for x, y in stroke.points))
+                strokes[glyph_index] = replace(stroke, points=tuple((x + shift, y) for x, y in stroke.points))
             line_right += shift
         widest = max(widest, line_right)
         line_start_index = line_end_index
@@ -776,7 +777,7 @@ def layout_text(
         glyph_alignments.append(character.alignment)
         glyph_lines.append(line_index)
         baseline = glyph_y + font_ascent + max(1, round(active_font.size / 36)) if character.bold else glyph_y + font_ascent
-        strokes.append(Stroke(((glyph_x, baseline), (glyph_x + image.width, baseline))))
+        strokes.append(Stroke(((glyph_x, baseline), (glyph_x + image.width, baseline)), instant=character.monospace))
         widest = max(widest, glyph_x + image.width)
         tallest = max(tallest, glyph_y + image.height)
         x += advance + character_gap

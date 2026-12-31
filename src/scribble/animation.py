@@ -61,7 +61,16 @@ class StrokeAnimator:
         self._stroke_index = 0
         self._segment_index = 0
         self._step = 0
-        first_point = self._strokes[0].points[0]
+        while self._stroke_index < len(self._strokes) and self._strokes[self._stroke_index].instant:
+            self._draw_instant_stroke(self._stroke_index, self._strokes[self._stroke_index])
+            self._stroke_index += 1
+
+        if self._stroke_index == len(self._strokes):
+            self._strokes = ()
+            self._on_complete()
+            return True
+
+        first_point = self._strokes[self._stroke_index].points[0]
         self._move_hand(*first_point)
         generation = self._generation
         self._callback_id = self._schedule(self._delay_ms, lambda: self._advance(generation))
@@ -73,7 +82,14 @@ class StrokeAnimator:
             return
 
         while self._stroke_index < len(self._strokes):
-            points = self._strokes[self._stroke_index].points
+            stroke = self._strokes[self._stroke_index]
+            if stroke.instant:
+                self._draw_instant_stroke(self._stroke_index, stroke)
+                self._stroke_index += 1
+                self._segment_index = 0
+                continue
+
+            points = stroke.points
             if self._segment_index < len(points) - 1:
                 start = points[self._segment_index]
                 end = points[self._segment_index + 1]
@@ -102,6 +118,10 @@ class StrokeAnimator:
 
         self._strokes = ()
         self._on_complete()
+
+    def _draw_instant_stroke(self, stroke_index: int, stroke: Stroke) -> None:
+        for segment_index, (start, end) in enumerate(zip(stroke.points, stroke.points[1:])):
+            self._draw_segment(stroke_index, segment_index, start, end, 1)
 
     def _queue_next(self, generation: int) -> None:
         self._callback_id = self._schedule(self._delay_ms, lambda: self._advance(generation))
